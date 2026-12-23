@@ -1,0 +1,371 @@
+@import 'tailwindcss';
+
+/*
+ * Les jetons de XenSecure, à l'identique : noir et blanc, une seule échelle de gris.
+ * La couleur est réservée aux états (raté, en cours), toujours accompagnée d'un libellé.
+ */
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-fill: var(--fill);
+  --color-fill-strong: var(--fill-strong);
+  --color-critical: var(--critical);
+  --color-good: var(--good);
+
+  --ease-apple: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-settle: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+:root {
+  color-scheme: light dark;
+  --canvas: #f5f5f7;
+  --surface: #ffffff;
+  --ink: #1d1d1f;
+  --ink-2: #5e5e63;
+  --ink-3: #6b6b70;
+  --line: rgb(0 0 0 / 0.08);
+  --fill: rgb(0 0 0 / 0.04);
+  --fill-strong: rgb(0 0 0 / 0.09);
+  --sidebar: rgb(236 236 240 / 0.78);
+  --sidebar-over: rgb(236 236 240 / 0.95);
+  --critical: #d70015;
+  --good: #1f7f37;
+  --glass: rgb(245 245 247 / 0.72);
+  /* Piste d'une progression : opaque, elle se pose sur l'affiche */
+  --track: #dcdce1;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #000000;
+    --surface: #1c1c1e;
+    --ink: #f5f5f7;
+    --ink-2: #a1a1a6;
+    --ink-3: #8e8e93;
+    --line: rgb(255 255 255 / 0.1);
+    --fill: rgb(255 255 255 / 0.06);
+    --fill-strong: rgb(255 255 255 / 0.12);
+    --sidebar: rgb(22 22 24 / 0.82);
+    --sidebar-over: rgb(22 22 24 / 0.95);
+    --critical: #ff453a;
+    --good: #30d158;
+    --glass: rgb(0 0 0 / 0.72);
+    --track: #2c2c2e;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --line: color-mix(in srgb, var(--ink) 40%, transparent);
+    --ink-2: var(--ink);
+  }
+}
+
+@layer base {
+  html {
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overscroll-behavior: none;
+  }
+
+  body {
+    min-height: 100dvh;
+    letter-spacing: -0.006em;
+  }
+
+  ::selection {
+    background: var(--ink);
+    color: var(--surface);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  /* Le titre reçoit le focus quand la page change, pour les lecteurs d'écran : ce n'est pas un bouton, pas d'anneau. */
+  h1:focus {
+    outline: none;
+  }
+}
+
+@layer components {
+  .glass {
+    background: var(--glass);
+    backdrop-filter: saturate(180%) blur(20px);
+  }
+
+  /* Retour tactile immédiat à l'appui, pas au relâchement */
+  .pressable {
+    transition:
+      transform 160ms var(--ease-apple),
+      background-color 160ms var(--ease-apple),
+      opacity 160ms var(--ease-apple);
+  }
+  .pressable:active:not([aria-disabled='true']) {
+    transform: scale(0.98);
+    transition-duration: 60ms;
+  }
+
+  .card {
+    background: var(--surface);
+    border-radius: 18px;
+    box-shadow: 0 0 0 1px var(--line);
+  }
+
+  /* Titres : tracking négatif qui se resserre avec la taille */
+  .title-hero {
+    font-size: clamp(2.375rem, 1.6rem + 3vw, 4.25rem);
+    line-height: 1;
+    letter-spacing: -0.036em;
+    font-weight: 700;
+  }
+  .title-xl {
+    font-size: clamp(2rem, 4vw, 2.75rem);
+    line-height: 1.05;
+    letter-spacing: -0.028em;
+    font-weight: 700;
+  }
+  .title-md {
+    font-size: 1.3125rem;
+    line-height: 1.2;
+    letter-spacing: -0.018em;
+    font-weight: 600;
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fade-in {
+    animation: fade-in 240ms var(--ease-apple) both;
+  }
+
+  /* Colonne latérale : plus dense que la barre du haut ; presque opaque quand elle passe par-dessus la page. */
+  .sidebar-material {
+    background: var(--sidebar);
+    backdrop-filter: saturate(180%) blur(30px);
+  }
+  .sidebar-over {
+    --sidebar: var(--sidebar-over);
+  }
+
+  /*
+   * L'affiche. Le plan (au trait) est toujours là ; l'encre le recouvre de gauche à droite, au rythme du téléchargement.
+   * Une transition CSS repart de la valeur à l'écran : annuler en plein milieu fait reculer l'encre sans saut.
+   */
+  .poster {
+    position: relative;
+    overflow: hidden;
+    color: var(--ink);
+  }
+  .poster svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .poster-plan {
+    fill: none;
+    stroke: currentColor;
+    stroke-opacity: 0.38;
+    vector-effect: non-scaling-stroke;
+  }
+  .poster-ink {
+    clip-path: inset(0 calc(100% - var(--done, 0%)) 0 0);
+    transition: clip-path 420ms var(--ease-apple);
+  }
+  .poster-ink path {
+    fill: currentColor;
+    /* Referme les coutures entre deux formes voisines */
+    stroke: currentColor;
+    stroke-width: 0.75;
+  }
+
+  /* Page d'une application : le motif descend du coin opposé au titre, et s'efface avant le texte. */
+  .hero-poster {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 15rem;
+    mask-image: linear-gradient(to bottom, #000 45%, transparent);
+  }
+  @container (width >= 52rem) {
+    .hero-poster {
+      height: 100%;
+      mask-image: radial-gradient(ellipse 66rem 37rem at 0% 100%, transparent 72%, #000 100%);
+    }
+  }
+
+  /*
+   * Jauge posée sur le bouton pendant un travail. L'encre découpe sa propre copie du texte, en clair :
+   * il reste lisible à cheval sur la piste et sur l'encre.
+   */
+  .meter {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 9999px;
+    background: var(--track);
+    color: var(--ink);
+    pointer-events: none;
+  }
+  .meter-fill {
+    position: absolute;
+    inset: 0;
+    background: var(--ink);
+    color: var(--surface);
+    clip-path: inset(0 calc(100% - var(--done, 0%)) 0 0);
+    transition: clip-path 420ms var(--ease-apple);
+  }
+  /* Durée inconnue : un reflet passe, sans prétendre savoir où on en est. */
+  .meter[data-unknown]::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 55%, transparent), transparent);
+    animation: sweep 1.5s linear infinite;
+  }
+  @media (prefers-color-scheme: dark) {
+    .meter[data-unknown]::after {
+      background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.12), transparent);
+    }
+  }
+
+  /* Interrupteur : le bouton glisse, la couleur suit */
+  .switch-thumb {
+    transition: transform 260ms var(--ease-settle);
+  }
+}
+
+/* Fenêtres : elles se posent comme une alerte iOS (légère contraction), et repartent par le même chemin. */
+.dialog {
+  opacity: 0;
+  transform: scale(1.05);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 30px 90px rgb(0 0 0 / 0.35);
+  transition:
+    opacity 160ms var(--ease-apple),
+    transform 300ms var(--ease-settle),
+    display 200ms allow-discrete,
+    overlay 200ms allow-discrete;
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+  opacity: 0;
+  transition:
+    opacity 200ms var(--ease-apple),
+    display 200ms allow-discrete,
+    overlay 200ms allow-discrete;
+}
+.dialog[open],
+.dialog[open]::backdrop {
+  opacity: 1;
+  transform: none;
+}
+@starting-style {
+  .dialog[open] {
+    opacity: 0;
+    transform: scale(1.05);
+  }
+  .dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* Menu : matériau sombre façon macOS, dans les deux thèmes. Il naît du bouton qui l'ouvre et y retourne. */
+.menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  border: 0;
+  border-radius: 14px;
+  color: #fff;
+  background: rgb(40 40 42 / 0.94);
+  backdrop-filter: saturate(180%) blur(24px);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.08),
+    0 0 0 0.5px rgb(0 0 0 / 0.6),
+    0 16px 48px rgb(0 0 0 / 0.36);
+  opacity: 0;
+  transform: scale(0.95);
+  transition:
+    opacity 120ms var(--ease-apple),
+    transform 220ms var(--ease-settle),
+    display 160ms allow-discrete,
+    overlay 160ms allow-discrete;
+}
+.menu:popover-open {
+  opacity: 1;
+  transform: none;
+}
+@starting-style {
+  .menu:popover-open {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+.menu-item {
+  outline: none;
+}
+.menu-item:focus,
+.menu-item:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::backdrop {
+    animation-duration: 1ms !important;
+    /* Une animation sans fin s'arrête aussi : accélérée à 1 ms, elle clignoterait. */
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  .pressable:active,
+  .dialog,
+  .menu {
+    transform: none !important;
+  }
+  .meter[data-unknown]::after {
+    content: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .menu {
+    background: #2c2c2e;
+    backdrop-filter: none;
+  }
+  .sidebar-material,
+  .glass {
+    background: var(--canvas);
+    backdrop-filter: none;
+  }
+}
