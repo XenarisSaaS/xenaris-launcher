@@ -13,6 +13,16 @@ use tokio::sync::watch;
 /// Une question à Docker ; il répond tout de suite, ou il est bloqué.
 const QUESTION: Duration = Duration::from_secs(20);
 
+#[derive(Clone, Copy)]
+pub enum Compose {
+    /// Prend les images les plus récentes et démarre.
+    Installer,
+    /// Pareil, sans démarrer : une application arrêtée se met à jour sans se rallumer.
+    Preparer,
+    /// Démarre ce qui est là, sans rien chercher : ouvrir doit marcher hors ligne, et ne pas changer de version.
+    Ouvrir,
+}
+
 #[derive(Clone)]
 pub struct Docker {
     pub programme: PathBuf,
@@ -24,10 +34,10 @@ impl Docker {
         let version = self.lancer(None, &["version", "--format", "{{.Server.Version}}"], Some(QUESTION), None);
         match version {
             Err(Fin::Impossible(e)) if e.kind() == io::ErrorKind::NotFound => {
-                return Err(Echec::dire("Docker n'est pas installé sur cet ordinateur. Installe-le depuis docker.com, puis réessaie."));
+                return Err(Echec::dire("Docker n’est pas installé sur cet ordinateur. Installe-le depuis docker.com, puis réessaie."));
             }
             Err(Fin::Rate(sortie)) if sortie.to_lowercase().contains("permission denied") => {
-                return Err(Echec::avec("Ton compte n'a pas le droit d'utiliser Docker. Ajoute-le au groupe « docker », puis rouvre ta session.", sortie));
+                return Err(Echec::avec("Ton compte n’a pas le droit d’utiliser Docker. Ajoute-le au groupe « docker », puis rouvre ta session.", sortie));
             }
             Err(Fin::Rate(sortie)) => return Err(Echec::avec("Docker est installé, mais éteint. Démarre-le, puis réessaie.", sortie)),
             fin => fin?,
@@ -38,12 +48,15 @@ impl Docker {
         }
     }
 
-    /// Démarre les conteneurs, ou les remplace. `tirer` : prend d'abord les images les plus récentes ; s'il en manque une, rien n'est arrêté.
-    pub fn demarrer(&self, id: &str, projet: &Path, compose: &Path, tirer: bool, annule: &watch::Receiver<bool>) -> Result<(), Echec> {
-        let compose = compose.to_string_lossy();
-        let dossier = projet.to_string_lossy();
-        let mut arguments = vec!["compose", "-p", id, "-f", &compose, "--project-directory", &dossier, "up", "-d"];
-        arguments.extend(if tirer { &["--pull", "always"][..] } else { &[] });
+    /// Crée, remplace ou démarre les conteneurs. S'il manque une image, ceux qui existent ne sont pas touchés.
+    pub fn composer(&self, comment: Compose, id: &str, projet: &Path, compose: &Path, annule: &watch::Receiver<bool>) -> Result<(), Echec> {
+        let (compose, dossier) = (compose.to_string_lossy(), projet.to_string_lossy());
+        let mut arguments = vec!["compose", "-p", id, "-f", &compose, "--project-directory", &dossier];
+        arguments.extend(match comment {
+            Compose::Installer => &["up", "-d", "--pull", "always"][..],
+            Compose::Preparer => &["create", "--pull", "always"],
+            Compose::Ouvrir => &["up", "-d"],
+        });
         self.lancer(Some(projet), &arguments, None, Some(annule))?;
         Ok(())
     }
@@ -118,12 +131,12 @@ impl From<Fin> for Echec {
         match fin {
             Fin::Annulee => Self::Annule,
             Fin::Muet => Self::dire("Docker ne répond pas. Redémarre-le, puis réessaie."),
-            Fin::Impossible(erreur) => Self::avec("Docker n'a pas pu être lancé. Vérifie son installation, puis réessaie.", erreur),
+            Fin::Impossible(erreur) => Self::avec("Docker n’a pas pu être lancé. Vérifie son installation, puis réessaie.", erreur),
             Fin::Rate(sortie) => {
                 let message = if sortie.contains("port is already allocated") || sortie.contains("address already in use") {
-                    "Un autre programme occupe déjà l'adresse de cette application. Ferme-le, puis réessaie."
+                    "Un autre programme occupe déjà l’adresse de cette application. Ferme-le, puis réessaie."
                 } else {
-                    "Docker n'a pas réussi. Le détail dit pourquoi."
+                    "Docker n’a pas réussi. Le détail dit pourquoi."
                 };
                 // La fin suffit, et c'est là que se trouve l'erreur.
                 let debut = sortie.char_indices().rev().nth(2000).map_or(0, |(i, _)| i);
@@ -149,14 +162,14 @@ mod tests {
     fn dit_ce_qui_manque() {
         let dossier = tempfile::tempdir().unwrap();
         let docker = |corps: &str| Docker { programme: script(dossier.path(), &format!("d{}", corps.len()), corps) };
-        assert!(message(Docker { programme: dossier.path().join("rien") }.pret()).contains("n'est pas installé"));
+        assert!(message(Docker { programme: dossier.path().join("rien") }.pret()).contains("n’est pas installé"));
         assert!(message(docker("echo 'Cannot connect to the Docker daemon' >&2; exit 1").pret()).contains("éteint"));
         assert!(message(docker("echo 'permission denied while trying to connect' >&2; exit 1").pret()).contains("groupe"));
         assert!(message(docker("[ $1 = version ] || { echo \"unknown command\"; exit 1; }").pret()).contains("Compose"));
         assert_eq!(docker("exit 0").pret(), Ok(()));
         let (_garde, annule) = watch::channel(false);
         let pris = docker("echo 'Bind for 127.0.0.1:3000 failed: port is already allocated' >&2; exit 1");
-        assert!(message(pris.demarrer("x", dossier.path(), Path::new("c"), true, &annule)).contains("occupe"));
+        assert!(message(pris.composer(Compose::Installer, "x", dossier.path(), Path::new("c"), &annule)).contains("occupe"));
     }
 
     #[test]
@@ -168,7 +181,7 @@ mod tests {
         let (couper, annule) = watch::channel(false);
         let recus = projet.join("recus");
         std::thread::scope(|s| {
-            let fil = s.spawn(|| docker.demarrer("essai", &projet, &projet.join("compose.yaml"), true, &annule));
+            let fil = s.spawn(|| docker.composer(Compose::Installer, "essai", &projet, &projet.join("compose.yaml"), &annule));
             crate::essais::attendre(|| std::fs::read_to_string(&recus).is_ok_and(|r| r.contains("always")));
             let debut = Instant::now();
             couper.send(true).unwrap();

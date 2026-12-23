@@ -5,7 +5,7 @@
 use crate::bibliotheque::{ajoutees, catalogue, lire_adresse};
 use crate::coffre::Coffre;
 use crate::contrat::{App, AppInfo, AppState, Installed, Kind, Latest, Phase, Problem, Progress, Status};
-use crate::docker::Docker;
+use crate::docker::{Compose, Docker};
 use crate::donnees;
 use crate::fichiers::{Format, Ordinateur, choisir};
 use crate::github::{Erreur, Fichier, Github, Version, page_des_versions};
@@ -51,6 +51,8 @@ struct Action {
     annuler: watch::Sender<bool>,
     /// Montrée comme « en cours ». Ouvrir un programme ne prend qu'un instant : inutile de faire clignoter la page.
     visible: bool,
+    /// Faux dès qu'il est trop tard : l'étape en cours ira au bout.
+    annulable: bool,
     progres: Option<Progress>,
 }
 
@@ -75,7 +77,7 @@ struct Memoire {
 
 impl Memoire {
     fn trouver(&mut self, id: &str) -> Result<&mut (AppInfo, Suivi), String> {
-        self.apps.iter_mut().find(|(info, _)| info.id == id).ok_or_else(|| "Cette application n'est pas dans la bibliothèque.".into())
+        self.apps.iter_mut().find(|(info, _)| info.id == id).ok_or_else(|| "Cette application n’est pas dans la bibliothèque.".into())
     }
 }
 
@@ -129,7 +131,9 @@ fn decrire(info: &AppInfo, suivi: &Suivi, ordinateur: Ordinateur) -> AppState {
             Status::Absent
         },
         installed: suivi.fiche.as_ref().map(|f| Installed { version: f.actuelle.version.clone(), at: f.actuelle.at.clone(), bytes: f.actuelle.bytes }),
-        updatable: matches!(fichier, Some(Some(_))) && suivi.fiche.as_ref().is_some_and(|f| Some(&f.actuelle.version) != numero.as_ref()),
+        // Celle qui vient d'échouer n'est plus proposée : la suivante le sera.
+        updatable: matches!(fichier, Some(Some(_)))
+            && suivi.fiche.as_ref().is_some_and(|f| Some(&f.actuelle.version) != numero.as_ref() && f.refusee != numero),
         latest: suivi.derniere.as_ref().map(|v| Latest {
             version: v.numero(),
             at: v.published_at.clone().unwrap_or_default(),
@@ -245,10 +249,10 @@ impl Moteur {
             let mut memoire = self.memoire.lock().unwrap();
             let (info, suivi) = memoire.trouver(id)?;
             if suivi.action.is_some() {
-                return Err(format!("Une action est déjà en cours pour {}. Attends qu'elle finisse.", info.name));
+                return Err(format!("Une action est déjà en cours pour {}. Attends qu’elle finisse.", info.name));
             }
             permis(info, suivi)?;
-            suivi.action = Some(Action { annuler, visible, progres: None });
+            suivi.action = Some(Action { annuler, visible, annulable: true, progres: None });
             suivi.probleme = None;
             info.clone()
         };
@@ -343,22 +347,28 @@ impl Moteur {
 
     /// Une par une : elles se partageraient la même connexion.
     async fn mettre_a_jour_seul(self: &Arc<Self>) {
-        let ids: Vec<_> = {
-            let memoire = self.memoire.lock().unwrap();
-            if !memoire.reglages.auto_update {
-                return;
-            }
-            let voulue = |(info, suivi): &&(AppInfo, Suivi)| {
-                let refusee = suivi.fiche.as_ref().and_then(|f| f.refusee.as_ref());
-                decrire(info, suivi, self.ordinateur).updatable && refusee != suivi.derniere.as_ref().map(Version::numero).as_ref()
-            };
-            memoire.apps.iter().filter(voulue).map(|(info, _)| info.id.clone()).collect()
-        };
+        let ids: Vec<_> = self.memoire.lock().unwrap().apps.iter().map(|(info, _)| info.id.clone()).collect();
         for id in ids {
-            // Ouverte ou déjà occupée : ce sera pour la prochaine fois.
-            if let Ok((info, reservation)) = self.reserver_mise_a_jour(&id) {
+            if let Some((info, reservation)) = self.mise_a_jour_voulue(&id) {
                 self.poser(info, reservation).await;
             }
+        }
+    }
+
+    /// Sans qu'on la demande : seulement si le réglage est actif et l'application fermée. Déjà occupée : ce sera pour la prochaine fois.
+    fn mise_a_jour_voulue(self: &Arc<Self>, id: &str) -> Option<(AppInfo, Reservation)> {
+        let voulue = {
+            let mut memoire = self.memoire.lock().unwrap();
+            memoire.reglages.auto_update && memoire.trouver(id).is_ok_and(|(info, suivi)| decrire(info, suivi, self.ordinateur).updatable)
+        };
+        if voulue { self.reserver_mise_a_jour(id).ok() } else { None }
+    }
+
+    /// Elle vient de se fermer : la mise à jour qui attendait n'attend pas la prochaine recherche.
+    fn apres_fermeture(self: &Arc<Self>, id: &str) {
+        if let Some((info, reservation)) = self.mise_a_jour_voulue(id) {
+            let moteur = self.clone();
+            spawn(async move { moteur.poser(info, reservation).await });
         }
     }
 
@@ -366,7 +376,7 @@ impl Moteur {
 
     pub fn installer(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let (info, reservation) = self.reserver(id, true, |info, suivi| match info.kind {
-            Kind::Web => Err(format!("{} s'ouvre dans le navigateur : il n'y a rien à installer.", info.name)),
+            Kind::Web => Err(format!("{} s’ouvre dans le navigateur : il n’y a rien à installer.", info.name)),
             _ if suivi.fiche.is_some() => Err(format!("{} est déjà installée.", info.name)),
             _ => Ok(()),
         })?;
@@ -384,15 +394,30 @@ impl Moteur {
 
     fn reserver_mise_a_jour(self: &Arc<Self>, id: &str) -> Result<(AppInfo, Reservation), String> {
         self.reserver(id, true, |info, suivi| match suivi {
-            Suivi { fiche: None, .. } => Err(format!("{} n'est pas installée.", info.name)),
+            Suivi { fiche: None, .. } => Err(format!("{} n’est pas installée.", info.name)),
             Suivi { tourne: true, .. } => Err(format!("{} est ouverte : arrête-la avant de la mettre à jour.", info.name)),
             _ => Ok(()),
         })
     }
 
     pub fn annuler(&self, id: &str) -> Result<(), String> {
-        if let Some(action) = &self.memoire.lock().unwrap().trouver(id)?.1.action {
-            let _ = action.annuler.send(true);
+        match &self.memoire.lock().unwrap().trouver(id)?.1.action {
+            Some(action) if !action.annulable => Err("C’est trop tard pour annuler : l’étape en cours doit aller au bout. Elle finit dans un instant.".into()),
+            Some(action) => {
+                let _ = action.annuler.send(true);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Passé ce point, l'action ira au bout. Une annulation déjà acceptée est honorée ; les suivantes seront refusées, en le disant.
+    fn sceller(&self, id: &str) -> Result<(), Echec> {
+        if let Ok((_, Suivi { action: Some(action), .. })) = self.memoire.lock().unwrap().trouver(id) {
+            if *action.annuler.borrow() {
+                return Err(Echec::Annule);
+            }
+            action.annulable = false;
         }
         Ok(())
     }
@@ -448,27 +473,34 @@ impl Moteur {
             return Ok(()); // déjà la dernière
         }
         let Some((format, fichier)) = utile(info.kind, self.ordinateur, &version) else {
-            return Err(Echec::dire(format!("La version {} de {} n'est pas disponible sur ce système.", version.numero(), info.name)));
+            return Err(Echec::dire(format!("La version {} de {} n’est pas disponible sur ce système.", version.numero(), info.name)));
         };
 
         let (place, avancer) = (self.place(&info.id), self.avancer(&info.id));
         let recu = place.recevoir(&self.github, depot, fichier, annule, self.avancer(&info.id)).await?;
         avancer(Progress { phase: Phase::Install, done: 0, total: None });
-        let (suite, annulation, docker, app) = (place.clone(), annule.clone(), self.dehors.docker.clone(), info.clone());
+        let (suite, annulation, docker, app, moteur) = (place.clone(), annule.clone(), self.dehors.docker.clone(), info.clone(), self.clone());
         let (numero, premiere) = (version.numero(), ancienne.is_none());
         let posee = a_part(move || {
             let dossier = suite.nouveau(&numero)?;
             let chemin = suite.chemin(&dossier);
             let programme = if let Some(format) = format {
                 let nom = app.repo.as_deref().and_then(|d| d.split('/').nth(1)).unwrap_or_default();
-                suite.remplir(format, &recu, &dossier, &[&app.id, &app.name, nom], &annulation)?
+                if format == Format::Nsis {
+                    moteur.sceller(&app.id)?; // un installateur Windows ne s'interrompt pas sans laisser de traces
+                }
+                let programme = suite.remplir(format, &recu, &dossier, &[&app.id, &app.name, nom], &annulation)?;
+                moteur.sceller(&app.id)?;
+                programme
             } else {
                 fs::rename(&recu, chemin.join(COMPOSE))?;
-                let demarre = docker.demarrer(&app.id, &suite.projet()?, &chemin.join(COMPOSE), true, &annulation);
-                if premiere && demarre.is_err() {
+                // Mise à jour : l'application est arrêtée, et le reste. « Ouvrir » la démarrera.
+                let comment = if premiere { Compose::Installer } else { Compose::Preparer };
+                let faite = docker.composer(comment, &app.id, &suite.projet()?, &chemin.join(COMPOSE), &annulation).and_then(|()| moteur.sceller(&app.id));
+                if premiere && faite.is_err() {
                     let _ = docker.retirer(&app.id); // des conteneurs à moitié créés garderaient le port
                 }
-                demarre?;
+                faite?;
                 COMPOSE.to_owned()
             };
             etape!("remplie");
@@ -482,7 +514,7 @@ impl Moteur {
         let precedente = ancienne.and_then(|f| f.precedente.or(Some(f.actuelle))).filter(|_| !docker);
         self.enregistrer(&info.id, Fiche { actuelle: posee, precedente, refusee: None })?;
         etape!("basculee");
-        if docker {
+        if docker && premiere {
             self.changer(&info.id, |s| s.tourne = true);
         }
         Ok(())
@@ -490,10 +522,11 @@ impl Moteur {
 
     pub async fn desinstaller(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let (info, reservation) = self.reserver(id, true, |info, suivi| match suivi {
-            Suivi { fiche: None, .. } => Err(format!("{} n'est pas installée.", info.name)),
+            Suivi { fiche: None, .. } => Err(format!("{} n’est pas installée.", info.name)),
             Suivi { tourne: true, .. } if info.kind == Kind::Release => Err(format!("{} est ouverte : arrête-la avant de la désinstaller.", info.name)),
             _ => Ok(()),
         })?;
+        let _ = self.sceller(id); // à moitié désinstallée, elle ne marcherait plus
         let (place, fiche, docker, journal, processus) =
             (self.place(id), self.fiche(id), self.dehors.docker.clone(), self.suivi(id, "log"), self.suivi(id, "json"));
         let retiree = a_part(move || {
@@ -527,7 +560,7 @@ impl Moteur {
         }
         let docker = info.kind == Kind::Docker;
         let (info, mut reservation) = self.reserver(id, docker, |info, suivi| match suivi {
-            Suivi { fiche: None, .. } => Err(format!("{} n'est pas installée.", info.name)),
+            Suivi { fiche: None, .. } => Err(format!("{} n’est pas installée.", info.name)),
             Suivi { tourne: true, .. } if !docker => Err(format!("{} est déjà ouverte.", info.name)),
             _ => Ok(()),
         })?;
@@ -537,7 +570,7 @@ impl Moteur {
     }
 
     async fn lancer_programme(self: &Arc<Self>, info: &AppInfo) -> Result<(), Echec> {
-        let fiche = self.fiche(&info.id).ok_or_else(|| Echec::dire(format!("{} n'est pas installée.", info.name)))?;
+        let fiche = self.fiche(&info.id).ok_or_else(|| Echec::dire(format!("{} n’est pas installée.", info.name)))?;
         let (programme, journal) = (self.place(&info.id).programme(&fiche.actuelle), self.suivi(&info.id, "log"));
         let lance = a_part(move || Ok(processus::lancer(&programme, &journal))).await?;
         let enfant = match lance {
@@ -585,6 +618,9 @@ impl Moteur {
                     (s.probleme, s.de_recherche) = (probleme, false);
                 }
             });
+            if !voulu {
+                moteur.apres_fermeture(&id); // sinon « arrêter » s'en charge, une fois son action finie
+            }
         });
     }
 
@@ -603,7 +639,7 @@ impl Moteur {
         let nom = self.memoire.lock().unwrap().trouver(id).map(|(info, _)| info.name.clone()).unwrap_or_default();
         if let Some(Fiche { actuelle, precedente: Some(ancienne), .. }) = self.fiche(id) {
             let message =
-                format!("La version {} de {nom} s'est arrêtée aussitôt : la version {} a été remise. Tu peux l'ouvrir.", actuelle.version, ancienne.version);
+                format!("La version {} de {nom} s’est arrêtée aussitôt : la version {} a été remise. Tu peux l’ouvrir.", actuelle.version, ancienne.version);
             let fiche = Fiche { actuelle: ancienne, precedente: None, refusee: Some(actuelle.version) };
             if self.enregistrer(id, fiche.clone()).is_ok() {
                 etape!("revenue");
@@ -611,16 +647,15 @@ impl Moteur {
                 return Problem::avec(message, detail);
             }
         }
-        Problem::avec(format!("{nom} s'est arrêtée aussitôt ouverte. Réessaie ; si ça continue, désinstalle-la puis réinstalle-la."), detail)
+        Problem::avec(format!("{nom} s’est arrêtée aussitôt ouverte. Réessaie ; si ça continue, désinstalle-la puis réinstalle-la."), detail)
     }
 
     async fn lancer_docker(self: &Arc<Self>, info: &AppInfo, annule: &mut watch::Receiver<bool>) -> Result<(), Echec> {
-        let fiche = self.fiche(&info.id).ok_or_else(|| Echec::dire(format!("{} n'est pas installée.", info.name)))?;
+        let fiche = self.fiche(&info.id).ok_or_else(|| Echec::dire(format!("{} n’est pas installée.", info.name)))?;
         let (place, docker, id, annulation) = (self.place(&info.id), self.dehors.docker.clone(), info.id.clone(), annule.clone());
         a_part(move || {
             docker.pret()?;
-            // Sans chercher d'images : ouvrir doit marcher hors ligne, et ne pas changer de version.
-            if docker.tourne(&id) { Ok(()) } else { docker.demarrer(&id, &place.projet()?, &place.programme(&fiche.actuelle), false, &annulation) }
+            if docker.tourne(&id) { Ok(()) } else { docker.composer(Compose::Ouvrir, &id, &place.projet()?, &place.programme(&fiche.actuelle), &annulation) }
         })
         .await?;
         self.changer(&info.id, |s| s.tourne = true);
@@ -645,7 +680,8 @@ impl Moteur {
 
     pub async fn arreter(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let (info, reservation) =
-            self.reserver(id, false, |info, suivi| if suivi.tourne { Ok(()) } else { Err(format!("{} n'est pas ouverte.", info.name)) })?;
+            self.reserver(id, false, |info, suivi| if suivi.tourne { Ok(()) } else { Err(format!("{} n’est pas ouverte.", info.name)) })?;
+        let _ = self.sceller(id);
         let fin = if info.kind == Kind::Docker {
             let (docker, projet) = (self.dehors.docker.clone(), info.id.clone());
             let fin = a_part(move || docker.pret().and_then(|()| docker.arreter(&projet))).await;
@@ -657,6 +693,7 @@ impl Moteur {
             self.arreter_programme(&info).await
         };
         reservation.finir(fin);
+        self.apres_fermeture(id);
         Ok(())
     }
 
@@ -679,7 +716,7 @@ impl Moteur {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        Err(Echec::dire(format!("{} ne s'est pas arrêtée. Ferme-la depuis sa fenêtre.", info.name)))
+        Err(Echec::dire(format!("{} ne s’est pas arrêtée. Ferme-la depuis sa fenêtre.", info.name)))
     }
 
     // ---------------------------------------------------------------- Bibliothèque et réglages
@@ -716,7 +753,7 @@ impl Moteur {
                 return Err(format!("{} fait partie du catalogue : elle ne peut pas être retirée.", info.name));
             }
             if suivi.action.is_some() {
-                return Err(format!("Une action est en cours pour {}. Attends qu'elle finisse.", info.name));
+                return Err(format!("Une action est en cours pour {}. Attends qu’elle finisse.", info.name));
             }
             if suivi.fiche.is_some() {
                 return Err(format!("{} est installée : désinstalle-la avant de la retirer.", info.name));

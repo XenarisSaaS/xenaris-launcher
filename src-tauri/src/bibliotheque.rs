@@ -46,7 +46,7 @@ fn site_valide(url: &Url) -> bool {
 
 /// L'adresse donnée par l'utilisateur, devenue une application. `prises` : les identifiants déjà utilisés.
 pub fn lire_adresse(adresse: &str, prises: &[AppInfo]) -> Result<AppInfo, String> {
-    let refus = || "Cette adresse n'est pas reconnue. Donne celle d'un dépôt GitHub (https://github.com/nom/projet) ou d'un site.".to_owned();
+    let refus = || "Cette adresse n’est pas reconnue. Donne celle d’un dépôt GitHub (https://github.com/nom/projet) ou d’un site.".to_owned();
     let adresse = adresse.trim();
     if adresse.is_empty() || adresse.len() > 2000 || adresse.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(refus());

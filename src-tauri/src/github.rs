@@ -94,12 +94,12 @@ impl From<Erreur> for Problem {
     fn from(erreur: Erreur) -> Self {
         match erreur {
             Erreur::HorsLigne(detail) => Self::avec("GitHub est injoignable. Vérifie ta connexion à Internet, puis réessaie.", detail),
-            Erreur::Introuvable { jeton: false } => Self::dire("Ce dépôt est privé ou n'existe pas. S'il est privé, ajoute un jeton GitHub dans les réglages."),
+            Erreur::Introuvable { jeton: false } => Self::dire("Ce dépôt est privé ou n’existe pas. S’il est privé, ajoute un jeton GitHub dans les réglages."),
             Erreur::Introuvable { jeton: true } => {
-                Self::dire("Ce dépôt n'existe pas, ou ton jeton GitHub n'y donne pas accès. Vérifie l'adresse et les droits du jeton (lecture du contenu).")
+                Self::dire("Ce dépôt n’existe pas, ou ton jeton GitHub n’y donne pas accès. Vérifie l’adresse et les droits du jeton (lecture du contenu).")
             }
-            Erreur::SansVersion => Self::dire("Aucune version n'est encore publiée. Il n'y a rien à installer pour l'instant."),
-            Erreur::JetonRefuse => Self::dire("GitHub n'accepte plus ton jeton : il a expiré ou a été retiré. Mets-en un nouveau dans les réglages."),
+            Erreur::SansVersion => Self::dire("Aucune version n’est encore publiée. Il n’y a rien à installer pour l’instant."),
+            Erreur::JetonRefuse => Self::dire("GitHub n’accepte plus ton jeton : il a expiré ou a été retiré. Mets-en un nouveau dans les réglages."),
             Erreur::Limite(minutes) => {
                 Self::dire(format!("GitHub limite le nombre de demandes. Réessaie dans {minutes} min, ou ajoute un jeton GitHub dans les réglages."))
             }
@@ -166,7 +166,7 @@ impl Github {
                 let etag = reponse.headers().get(ETAG).and_then(|e| e.to_str().ok()).unwrap_or_default().to_owned();
                 let mut version: Version = serde_json::from_slice(&lire(reponse).await?).map_err(|e| Erreur::Reponse(e.to_string()))?;
                 if let Some((fin, _)) = version.body.as_ref().and_then(|notes| notes.char_indices().nth(NOTES_MAX)) {
-                    version.body.as_mut().expect("présent à la ligne d'avant").truncate(fin);
+                    version.body.as_mut().expect("présent à la ligne d’avant").truncate(fin);
                 }
                 self.retenir(depot, Some(Connue { etag, version: version.clone() }));
                 Ok(version)

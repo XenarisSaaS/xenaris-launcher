@@ -41,9 +41,9 @@ impl From<Erreur> for Echec {
 impl From<io::Error> for Echec {
     fn from(erreur: io::Error) -> Self {
         let message = match erreur.kind() {
-            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "Il n'y a plus assez de place sur le disque. Libères-en, puis réessaie.",
-            io::ErrorKind::PermissionDenied => "Le launcher n'a pas le droit d'écrire dans son dossier. Vérifie les droits du dossier d'installation.",
-            _ => "Un fichier n'a pas pu être lu ou écrit. Réessaie.",
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "Il n’y a plus assez de place sur le disque. Libères-en, puis réessaie.",
+            io::ErrorKind::PermissionDenied => "Le launcher n’a pas le droit d’écrire dans son dossier. Vérifie les droits du dossier d’installation.",
+            _ => "Un fichier n’a pas pu être lu ou écrit. Réessaie.",
         };
         Self::avec(message, erreur)
     }
@@ -165,10 +165,10 @@ impl Place {
         dire: impl Fn(Progress) + Send + Sync + 'static,
     ) -> Result<PathBuf, Echec> {
         let empreinte = fichier.empreinte().ok_or_else(|| {
-            Echec::avec("GitHub ne donne pas l'empreinte de ce fichier : impossible de vérifier que c'est le bon. Il n'a pas été installé.", &fichier.name)
+            Echec::avec("GitHub ne donne pas l’empreinte de ce fichier : impossible de vérifier que c’est le bon. Il n’a pas été installé.", &fichier.name)
         })?;
         if !nom_sur(&fichier.name) {
-            return Err(Echec::avec("Le nom du fichier publié n'est pas utilisable ici.", &fichier.name));
+            return Err(Echec::avec("Le nom du fichier publié n’est pas utilisable ici.", &fichier.name));
         }
         let reception = self.0.join(RECEPTION);
         fs::create_dir_all(&reception)?;
@@ -284,7 +284,7 @@ fn verifier(chemin: &Path, empreinte: &[u8; 32], taille: u64, annule: &watch::Re
     }
     if lus != taille || calcul.finish().as_ref() != empreinte {
         return Err(Echec::dire(
-            "Le fichier reçu n'est pas celui qui a été publié : il a été jeté, rien n'a changé. Réessaie, et si ça continue, préviens l'auteur.",
+            "Le fichier reçu n’est pas celui qui a été publié : il a été jeté, rien n’a changé. Réessaie, et si ça continue, préviens l’auteur.",
         ));
     }
     Ok(())
@@ -294,15 +294,15 @@ fn verifier(chemin: &Path, empreinte: &[u8; 32], taille: u64, annule: &watch::Re
 fn installateur(recu: &Path, cible: &Path) -> Result<(), Echec> {
     // « -setup.exe » est aussi le nom que donne Inno Setup, qui ignorerait /S et ouvrirait ses fenêtres.
     if !est_nsis(recu)? {
-        return Err(Echec::dire("Cet installateur n'est pas d'un type que le launcher sait utiliser. Installe-le à la main depuis la page des versions."));
+        return Err(Echec::dire("Cet installateur n’est pas d’un type que le launcher sait utiliser. Installe-le à la main depuis la page des versions."));
     }
     let refus =
-        |detail: String| Echec::avec("L'installateur n'a pas réussi. Réessaie, ou installe l'application à la main depuis la page des versions.", detail);
+        |detail: String| Echec::avec("L’installateur n’a pas réussi. Réessaie, ou installe l’application à la main depuis la page des versions.", detail);
     match nsis(recu, "/S /D=", cible) {
         Ok(fin) if fin.success() => Ok(()),
         Ok(fin) => Err(refus(fin.to_string())),
         Err(e) if e.raw_os_error() == Some(740) => {
-            Err(Echec::avec("Cet installateur demande les droits d'administrateur, que le launcher n'utilise pas. Installe-le à la main.", e))
+            Err(Echec::avec("Cet installateur demande les droits d’administrateur, que le launcher n’utilise pas. Installe-le à la main.", e))
         }
         Err(e) => Err(refus(e.to_string())),
     }
@@ -362,9 +362,9 @@ fn programme_principal(dossier: &Path, noms: &[&str]) -> Result<String, Echec> {
     let mut autres = programmes.iter().filter(|(_, base)| !outil(base));
     match (homonyme, autres.next(), autres.next()) {
         (Some((nom, _)), ..) | (None, Some((nom, _)), None) => Ok(prefixe + nom),
-        (None, None, _) => Err(Echec::dire("Aucun programme n'a été trouvé dans cette version. Installe-la à la main depuis la page des versions.")),
+        (None, None, _) => Err(Echec::dire("Aucun programme n’a été trouvé dans cette version. Installe-la à la main depuis la page des versions.")),
         _ => Err(Echec::avec(
-            "Cette version contient plusieurs programmes, et aucun ne porte le nom de l'application. Installe-la à la main depuis la page des versions.",
+            "Cette version contient plusieurs programmes, et aucun ne porte le nom de l’application. Installe-la à la main depuis la page des versions.",
             programmes.iter().map(|(nom, _)| nom.as_str()).collect::<Vec<_>>().join(", "),
         )),
     }

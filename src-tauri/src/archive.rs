@@ -16,7 +16,7 @@ pub const BORNES: Bornes = Bornes { octets: 8 << 30, fichiers: 100_000 };
 
 /// `dossier` est neuf et vide. En cas d'échec il reste à moitié rempli : c'est à l'appelant de le jeter.
 pub fn extraire(archive: &Path, dossier: &Path, bornes: &Bornes, continuer: impl Fn(u64) -> bool) -> Result<(), Echec> {
-    let refus = |detail: String| Echec::avec("Cette archive est abîmée ou dangereuse : rien n'a été installé.", detail);
+    let refus = |detail: String| Echec::avec("Cette archive est abîmée ou dangereuse : rien n’a été installé.", detail);
     let mut zip = ZipArchive::new(io::BufReader::new(File::open(archive)?)).map_err(|e| refus(e.to_string()))?;
     if zip.len() > bornes.fichiers {
         return Err(refus(format!("{} fichiers", zip.len())));

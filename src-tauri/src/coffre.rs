@@ -65,7 +65,7 @@ impl Coffre {
         let jeton = jeton.trim();
         // Ce que GitHub fabrique (ghp_…, github_pat_…). Un collage raté ne doit pas finir dans un en-tête.
         if !jeton.is_empty() && !((20..=255).contains(&jeton.len()) && jeton.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')) {
-            return Err(Problem::dire("Ce n'est pas un jeton GitHub. Il commence par « github_pat_ » ou « ghp_ » : copie-le en entier."));
+            return Err(Problem::dire("Ce n’est pas un jeton GitHub. Il commence par « github_pat_ » ou « ghp_ » : copie-le en entier."));
         }
         let ecrit = self.entree().and_then(|e| if jeton.is_empty() { e.delete_credential() } else { e.set_password(jeton) });
         match ecrit {
@@ -74,7 +74,7 @@ impl Coffre {
                 Ok(())
             }
             Err(erreur) => Err(Problem::avec(
-                "Le coffre de mots de passe du système n'a pas répondu : le jeton n'a pas été enregistré. Ouvre ta session avec un trousseau (GNOME Keyring, KWallet), puis réessaie.",
+                "Le coffre de mots de passe du système n’a pas répondu : le jeton n’a pas été enregistré. Ouvre ta session avec un trousseau (GNOME Keyring, KWallet), puis réessaie.",
                 erreur,
             )),
         }

@@ -175,5 +175,5 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("Xenaris Launcher n'a pas pu démarrer");
+        .expect("Xenaris Launcher n’a pas pu démarrer");
 }

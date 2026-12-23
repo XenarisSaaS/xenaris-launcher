@@ -135,7 +135,7 @@ impl Monde {
             .env("DONNEES", self.donnees())
             .output()
             .unwrap();
-        assert_eq!(fin.status.signal(), Some(libc::SIGABRT), "{action} n'est pas passée par {etape} : {}", String::from_utf8_lossy(&fin.stdout));
+        assert_eq!(fin.status.signal(), Some(libc::SIGABRT), "{action} n’est pas passée par {etape} : {}", String::from_utf8_lossy(&fin.stdout));
     }
 
     fn versions_sur_le_disque(&self) -> Vec<String> {
@@ -165,7 +165,9 @@ fn ouvrir(
 }
 
 fn etat(moteur: &Moteur, id: &str) -> AppState {
-    moteur.liste().into_iter().find(|a| a.info.id == id).unwrap().state
+    let etat = moteur.liste().into_iter().find(|a| a.info.id == id).unwrap().state;
+    assert!(etat.problem.as_ref().is_none_or(|p| !p.message.contains('\'')), "apostrophe droite : {etat:?}");
+    etat
 }
 
 fn fini(moteur: &Moteur, id: &str) -> AppState {
@@ -184,7 +186,8 @@ fn demarrer_puis_arreter(moteur: &Arc<Moteur>) {
     attendre(|| moteur.fiche(APP).is_some_and(|f| f.precedente.is_none()));
     std::thread::sleep(Duration::from_millis(500));
     block_on(moteur.arreter(APP)).unwrap();
-    assert_eq!((etat(moteur, APP).status, etat(moteur, APP).problem), (Status::Ready, None));
+    // Une mise à jour connue s'installe à la fermeture.
+    assert_eq!((fini(moteur, APP).status, etat(moteur, APP).problem), (Status::Ready, None));
 }
 
 #[test]
@@ -222,7 +225,7 @@ fn installer_ouvrir_arreter_desinstaller() {
     block_on(moteur.desinstaller(APP)).unwrap();
     assert_eq!((etat(&moteur, APP).status, etat(&moteur, APP).problem), (Status::Absent, None));
     assert!(!monde.donnees().join("apps").join(APP).exists());
-    assert!(block_on(moteur.lancer(APP)).unwrap_err().contains("n'est pas installée"));
+    assert!(block_on(moteur.lancer(APP)).unwrap_err().contains("n’est pas installée"));
 }
 
 #[test]
@@ -231,10 +234,10 @@ fn fichier_faux_jamais_installe() {
     let mut change = vrai.clone();
     *change.last_mut().unwrap() = b'!';
     let cas = [
-        ("un octet changé", None, Some(change), "n'est pas celui qui a été publié"),
-        ("plus long", None, Some([vrai.clone(), b"plus".to_vec()].concat()), "n'est pas celui"),
+        ("un octet changé", None, Some(change), "n’est pas celui qui a été publié"),
+        ("plus long", None, Some([vrai.clone(), b"plus".to_vec()].concat()), "n’est pas celui"),
         ("plus court", None, Some(vrai[..10].to_vec()), "coupé"),
-        ("autre empreinte", Some(format!("sha256:{}", "0".repeat(64))), None, "n'est pas celui"),
+        ("autre empreinte", Some(format!("sha256:{}", "0".repeat(64))), None, "n’est pas celui"),
         ("sans empreinte", Some(String::new()), None, "impossible de vérifier"),
         ("empreinte trop faible", Some(format!("md5:{}", "0".repeat(32))), None, "impossible de vérifier"),
     ];
@@ -263,7 +266,7 @@ fn annuler_au_milieu() {
     let debut = Instant::now();
     moteur.annuler(APP).unwrap();
     let etat = fini(&moteur, APP);
-    assert!(debut.elapsed() < Duration::from_secs(2), "une connexion muette ne retient pas l'annulation");
+    assert!(debut.elapsed() < Duration::from_secs(2), "une connexion muette ne retient pas l’annulation");
     assert_eq!((etat.status, etat.problem), (Status::Absent, None));
     assert_eq!(monde.versions_sur_le_disque(), [""; 0]);
     moteur.annuler(APP).unwrap(); // rien en cours : sans effet
@@ -291,20 +294,28 @@ fn mise_a_jour_retour_arriere_puis_reparation() {
     let probleme = revenu.problem.unwrap();
     assert!(probleme.message.contains("2.0.0") && probleme.message.contains("1.0.0 a été remise"), "{probleme:?}");
     assert!(probleme.detail.unwrap().contains("bibliothèque introuvable"));
-    assert_eq!((revenu.status, revenu.installed.unwrap().version.as_str(), revenu.updatable), (Status::Ready, "1.0.0", true));
+    assert_eq!((revenu.status, revenu.installed.unwrap().version.as_str(), revenu.updatable), (Status::Ready, "1.0.0", false));
     assert_eq!(monde.versions_sur_le_disque(), ["v1.0.0"]);
 
-    // Elle n'est pas réinstallée toute seule, même après un redémarrage du launcher.
-    block_on(moteur.mettre_a_jour_seul());
-    assert_eq!(version(&moteur).as_deref(), Some("1.0.0"));
+    // Elle n'est ni proposée ni réinstallée toute seule, même après un redémarrage du launcher et une nouvelle recherche.
     let moteur = monde.moteur();
+    block_on(moteur.chercher()).unwrap();
     block_on(moteur.mettre_a_jour_seul());
-    assert_eq!(version(&moteur).as_deref(), Some("1.0.0"));
+    assert_eq!((version(&moteur).as_deref(), etat(&moteur, APP).updatable), (Some("1.0.0"), false));
     demarrer_puis_arreter(&moteur);
+    assert_eq!(version(&moteur).as_deref(), Some("1.0.0"));
+
+    // Demandée exprès, elle est réessayée, et refusée de nouveau.
+    moteur.mettre_a_jour(APP).unwrap();
+    assert_eq!(fini(&moteur, APP).installed.unwrap().version, "2.0.0");
+    block_on(moteur.lancer(APP)).unwrap();
+    attendre(|| etat(&moteur, APP).problem.is_some());
+    assert_eq!((version(&moteur).as_deref(), etat(&moteur, APP).updatable), (Some("1.0.0"), false));
 
     // La 3 marche : prise toute seule, et la 1 part quand la 3 a démarré.
     monde.publier("v3.0.0", BONNE);
     block_on(moteur.chercher()).unwrap();
+    assert!(etat(&moteur, APP).updatable);
     block_on(moteur.mettre_a_jour_seul());
     assert_eq!((version(&moteur).as_deref(), monde.versions_sur_le_disque().len()), (Some("3.0.0"), 2));
     demarrer_puis_arreter(&moteur);
@@ -338,15 +349,53 @@ fn jamais_pendant_qu_elle_tourne() {
     assert!(moteur.mettre_a_jour(APP).unwrap_err().contains("arrête-la"));
     block_on(moteur.mettre_a_jour_seul());
     assert_eq!((version(&moteur).as_deref(), etat(&moteur, APP).status), (Some("1.0.0"), Status::Running));
-    block_on(moteur.arreter(APP)).unwrap();
 
+    // Fermée avec le réglage désactivé : rien ne bouge.
     moteur.regler_mises_a_jour(false).unwrap();
+    assert!(!monde.moteur().mises_a_jour_seules(), "le réglage est gardé");
+    block_on(moteur.arreter(APP)).unwrap();
     block_on(moteur.mettre_a_jour_seul());
-    assert_eq!(version(&moteur).as_deref(), Some("1.0.0"), "réglage désactivé");
-    assert!(!monde.moteur().mises_a_jour_seules());
+    assert_eq!(version(&moteur).as_deref(), Some("1.0.0"));
+
+    // Fermée avec le réglage actif : la mise à jour qui attendait s'installe aussitôt.
     moteur.regler_mises_a_jour(true).unwrap();
-    block_on(moteur.mettre_a_jour_seul());
-    assert_eq!(version(&moteur).as_deref(), Some("2.0.0"));
+    block_on(moteur.lancer(APP)).unwrap();
+    block_on(moteur.arreter(APP)).unwrap();
+    attendre(|| version(&moteur).as_deref() == Some("2.0.0"));
+    fini(&moteur, APP);
+}
+
+/// Pareil quand l'utilisateur ferme l'application lui-même, sans passer par le launcher.
+#[test]
+fn mise_a_jour_des_la_fermeture() {
+    let monde = Monde::new();
+    monde.publier("v1.0.0", "#!/bin/sh\nsleep 1\n");
+    let moteur = monde.moteur();
+    moteur.installer(APP).unwrap();
+    fini(&moteur, APP);
+    block_on(moteur.lancer(APP)).unwrap();
+    monde.publier("v2.0.0", BONNE);
+    block_on(moteur.chercher()).unwrap();
+    assert_eq!((etat(&moteur, APP).status, version(&moteur).as_deref()), (Status::Running, Some("1.0.0")));
+    attendre(|| version(&moteur).as_deref() == Some("2.0.0"));
+    assert_eq!((fini(&moteur, APP).status, etat(&moteur, APP).problem), (Status::Ready, None));
+}
+
+/// Trop tard pour annuler : c'est dit, et l'action va au bout. Acceptée juste avant : elle est honorée.
+#[test]
+fn annuler_trop_tard() {
+    let monde = Monde::new();
+    let moteur = monde.avec_la_1();
+    let (_, reservation) = moteur.reserver_mise_a_jour(APP).unwrap();
+    moteur.sceller(APP).unwrap();
+    assert!(moteur.annuler(APP).unwrap_err().contains("trop tard"));
+    assert!(!*reservation.annule.borrow());
+    drop(reservation);
+    let (_, reservation) = moteur.reserver_mise_a_jour(APP).unwrap();
+    moteur.annuler(APP).unwrap();
+    assert_eq!(moteur.sceller(APP), Err(Echec::Annule));
+    reservation.finir(Err(Echec::Annule));
+    assert_eq!((etat(&moteur, APP).status, etat(&moteur, APP).problem), (Status::Ready, None));
 }
 
 /// Un programme qui s'arrête aussitôt sans rien à remettre ; un autre qui finit normalement, tout de suite.
@@ -368,7 +417,7 @@ fn fins_rapides() {
     block_on(moteur.lancer(APP)).unwrap();
     attendre(|| etat(&moteur, APP).status == Status::Ready);
     assert_eq!((etat(&moteur, APP).problem, version(&moteur).as_deref()), (None, Some("2.0.0")));
-    assert_eq!(monde.versions_sur_le_disque(), ["v1.0.0", "v2.0.0"], "ni panne, ni preuve qu'elle marche : l'ancienne reste");
+    assert_eq!(monde.versions_sur_le_disque(), ["v1.0.0", "v2.0.0"], "ni panne, ni preuve qu’elle marche : l’ancienne reste");
 }
 
 #[test]
@@ -541,11 +590,11 @@ fn reponses_de_github_traduites() {
     let dans_dix_minutes = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + 590;
     let limite = format!("X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {dans_dix_minutes}\r\n");
     let cas = [
-        ("401 Unauthorized", String::new(), "{}", "n'accepte plus ton jeton"),
+        ("401 Unauthorized", String::new(), "{}", "n’accepte plus ton jeton"),
         ("403 Forbidden", limite, "{}", "Réessaie dans 10 min"),
         ("429 Too Many Requests", "Retry-After: 61\r\n".into(), "{}", "Réessaie dans 2 min"),
         ("403 Forbidden", "X-RateLimit-Remaining: 40\r\n".into(), "{}", "privé"),
-        ("404 Not Found", String::new(), "{}", "privé ou n'existe pas"),
+        ("404 Not Found", String::new(), "{}", "privé ou n’existe pas"),
         ("500 Internal Server Error", String::new(), "{}", "de travers"),
         ("200 OK", String::new(), "<html>portail wifi</html>", "de travers"),
         ("302 Found", "Location: file:///etc/passwd\r\n".into(), "", "de travers"),
@@ -579,7 +628,7 @@ fn rien_pour_ce_systeme() {
     let vu = etat(&moteur, APP);
     assert_eq!((vu.status, vu.updatable, vu.latest.unwrap().bytes), (Status::Unavailable, false, None));
     moteur.installer(APP).unwrap();
-    assert!(fini(&moteur, APP).problem.unwrap().message.contains("n'est pas disponible sur ce système"));
+    assert!(fini(&moteur, APP).problem.unwrap().message.contains("n’est pas disponible sur ce système"));
     moteur.page(APP).unwrap();
     assert_eq!(*monde.visites.lock().unwrap(), ["https://github.com/XenarisSaaS/XenSecure/releases"]);
 }
@@ -649,6 +698,17 @@ fn application_docker() {
     assert_eq!(etat(&moteur, SERVEUR).status, Status::Ready);
     block_on(moteur.lancer(SERVEUR)).unwrap();
     assert!(demandes().trim_end().lines().any(|l| l.ends_with("projet up -d")));
+    assert_eq!(etat(&moteur, SERVEUR).status, Status::Running);
+
+    // Arrêtée alors qu'une version attend : elle est mise à jour aussitôt, sans se rallumer.
+    monde.publie.lock().unwrap().tag = "v2.0.0".into();
+    block_on(moteur.chercher()).unwrap();
+    assert!(etat(&moteur, SERVEUR).updatable && !demandes().contains(" create "));
+    block_on(moteur.arreter(SERVEUR)).unwrap();
+    attendre(|| etat(&moteur, SERVEUR).installed.is_some_and(|i| i.version == "2.0.0"));
+    assert_eq!(fini(&moteur, SERVEUR).status, Status::Ready);
+    assert!(demandes().contains("v2.0.0/compose.yaml --project-directory") && demandes().contains("projet create --pull always"));
+    block_on(moteur.lancer(SERVEUR)).unwrap();
     assert_eq!(etat(&moteur, SERVEUR).status, Status::Running);
 
     // Le launcher rouvert demande à Docker où elle en est. Une donnée posée dans le projet survit à la désinstallation.
