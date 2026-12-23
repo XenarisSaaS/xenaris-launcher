@@ -1,0 +1,24 @@
+{
+  "identifier": "interface",
+  "description": "L'interface livrée avec le launcher, et elle seule : aucune entrée « remote », aucun accès aux fichiers, aux programmes ni au réseau.",
+  "windows": ["principale"],
+  "local": true,
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-list",
+    "allow-refresh",
+    "allow-install",
+    "allow-update",
+    "allow-cancel",
+    "allow-open",
+    "allow-stop",
+    "allow-uninstall",
+    "allow-add",
+    "allow-remove",
+    "allow-settings",
+    "allow-save-settings",
+    "allow-save-token",
+    "allow-open-page"
+  ]
+}

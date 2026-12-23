@@ -1,0 +1,786 @@
+//! Ce que le launcher sait et fait : l'état de chaque application, et une seule action à la fois sur chacune.
+//!
+//! Rien ici ne connaît la fenêtre : les changements partent par `prevenir`, et l'interface ne donne que des identifiants.
+
+use crate::bibliotheque::{ajoutees, catalogue, lire_adresse};
+use crate::coffre::Coffre;
+use crate::contrat::{App, AppInfo, AppState, Installed, Kind, Latest, Phase, Problem, Progress, Status};
+use crate::docker::Docker;
+use crate::donnees;
+use crate::fichiers::{Format, Ordinateur, choisir};
+use crate::github::{Erreur, Fichier, Github, Version, page_des_versions};
+use crate::installation::{self, Echec, Fiche, Place, Posee, a_part, demande};
+use crate::processus::{self, Processus};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::async_runtime::spawn;
+use tokio::sync::watch;
+
+/// Entre deux recherches de nouvelles versions.
+const PERIODE: Duration = Duration::from_secs(30 * 60);
+/// Le temps qu'on laisse à une application pour se fermer d'elle-même : XenSecure finit ses écritures.
+const PATIENCE: Duration = Duration::from_secs(12);
+/// Le fichier attendu dans une version, pour une application Docker.
+const COMPOSE: &str = "compose.yaml";
+
+pub enum Evenement {
+    Etat(Box<AppState>),
+    Liste,
+}
+
+/// Ce que les tests remplacent : l'adresse de GitHub, le programme docker, le navigateur et les attentes.
+pub struct Dehors {
+    pub api: Url,
+    pub coffre: Arc<Coffre>,
+    pub docker: Docker,
+    pub navigateur: Box<dyn Fn(&str) + Send + Sync>,
+    pub prevenir: Box<dyn Fn(Evenement) + Send + Sync>,
+    /// Une application encore ouverte après ce délai a démarré pour de bon.
+    pub essai: Duration,
+    /// Le temps laissé à une application Docker pour répondre à son adresse.
+    pub reponse: Duration,
+}
+
+struct Action {
+    annuler: watch::Sender<bool>,
+    /// Montrée comme « en cours ». Ouvrir un programme ne prend qu'un instant : inutile de faire clignoter la page.
+    visible: bool,
+    progres: Option<Progress>,
+}
+
+#[derive(Default)]
+struct Suivi {
+    fiche: Option<Fiche>,
+    derniere: Option<Version>,
+    action: Option<Action>,
+    tourne: bool,
+    processus: Option<Processus>,
+    /// L'utilisateur l'a arrêtée : ce n'est pas une panne.
+    arret: bool,
+    probleme: Option<Problem>,
+    /// Le problème vient de la recherche de versions : la prochaine qui réussit l'efface.
+    de_recherche: bool,
+}
+
+struct Memoire {
+    apps: Vec<(AppInfo, Suivi)>,
+    reglages: Reglages,
+}
+
+impl Memoire {
+    fn trouver(&mut self, id: &str) -> Result<&mut (AppInfo, Suivi), String> {
+        self.apps.iter_mut().find(|(info, _)| info.id == id).ok_or_else(|| "Cette application n'est pas dans la bibliothèque.".into())
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Reglages {
+    auto_update: bool,
+}
+
+impl Default for Reglages {
+    fn default() -> Self {
+        Self { auto_update: true }
+    }
+}
+
+pub struct Moteur {
+    dossier: PathBuf,
+    ordinateur: Ordinateur,
+    github: Github,
+    dehors: Dehors,
+    memoire: Mutex<Memoire>,
+    /// Un événement à la fois : le dernier envoyé dit toujours le dernier état.
+    tour: Mutex<()>,
+    recherche: tokio::sync::Mutex<()>,
+}
+
+/// Le fichier d'une version qui sert ici, et comment l'installer (`None` : compose.yaml).
+fn utile(kind: Kind, ordinateur: Ordinateur, version: &Version) -> Option<(Option<Format>, &Fichier)> {
+    match kind {
+        Kind::Release => choisir(ordinateur, &version.assets).map(|(format, fichier)| (Some(format), fichier)),
+        Kind::Docker => version.assets.iter().find(|f| f.name == COMPOSE).map(|f| (None, f)),
+        Kind::Web => None,
+    }
+}
+
+fn decrire(info: &AppInfo, suivi: &Suivi, ordinateur: Ordinateur) -> AppState {
+    let fichier = suivi.derniere.as_ref().map(|v| utile(info.kind, ordinateur, v).map(|(_, f)| f));
+    let numero = suivi.derniere.as_ref().map(Version::numero);
+    let action = suivi.action.as_ref().filter(|a| a.visible);
+    AppState {
+        id: info.id.clone(),
+        status: if action.is_some() {
+            Status::Working
+        } else if suivi.tourne {
+            Status::Running
+        } else if suivi.fiche.is_some() || info.kind == Kind::Web {
+            Status::Ready
+        } else if matches!(fichier, Some(None)) {
+            Status::Unavailable
+        } else {
+            Status::Absent
+        },
+        installed: suivi.fiche.as_ref().map(|f| Installed { version: f.actuelle.version.clone(), at: f.actuelle.at.clone(), bytes: f.actuelle.bytes }),
+        updatable: matches!(fichier, Some(Some(_))) && suivi.fiche.as_ref().is_some_and(|f| Some(&f.actuelle.version) != numero.as_ref()),
+        latest: suivi.derniere.as_ref().map(|v| Latest {
+            version: v.numero(),
+            at: v.published_at.clone().unwrap_or_default(),
+            bytes: fichier.flatten().map(|f| f.size),
+            notes: v.body.clone().unwrap_or_default(),
+            page: info.repo.as_deref().map(|depot| v.page(depot)).unwrap_or_default(),
+        }),
+        progress: action.and_then(|a| a.progres),
+        problem: suivi.probleme.clone(),
+    }
+}
+
+/// Une action en cours sur une application. Tant qu'elle existe, aucune autre ne commence ; elle disparaît toujours, même après une erreur.
+struct Reservation {
+    moteur: Arc<Moteur>,
+    id: String,
+    annule: watch::Receiver<bool>,
+}
+
+impl Reservation {
+    fn finir(self, resultat: Result<(), Echec>) {
+        if let Err(Echec::Probleme(probleme)) = resultat {
+            self.moteur.changer(&self.id, |s| s.probleme = Some(probleme));
+        }
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.moteur.changer(&self.id, |s| s.action = None);
+    }
+}
+
+impl Moteur {
+    /// Relit ce qui est installé, efface les restes d'une action coupée et retrouve les applications encore ouvertes.
+    pub fn ouvrir(dossier: PathBuf, dehors: Dehors) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
+        fs::create_dir_all(dossier.join("apps"))?;
+        let github = Github::new(dehors.api.clone(), dehors.coffre.clone(), dossier.join("versions.json"))?;
+        let mut infos = catalogue();
+        for ajoutee in ajoutees(donnees::lire(&dossier.join("bibliotheque.json"))) {
+            if infos.iter().all(|i| i.id != ajoutee.id) {
+                infos.push(ajoutee);
+            }
+        }
+        let moteur = Arc::new(Self {
+            memoire: Mutex::new(Memoire { apps: Vec::new(), reglages: donnees::lire(&dossier.join("reglages.json")) }),
+            ordinateur: Ordinateur::celui_ci(),
+            github,
+            dehors,
+            dossier,
+            tour: Mutex::new(()),
+            recherche: tokio::sync::Mutex::new(()),
+        });
+        let suivre = |info: AppInfo| {
+            let place = moteur.place(&info.id);
+            let fiche = place.fiche();
+            place.menage(fiche.as_ref());
+            let processus = donnees::lire::<Option<Processus>>(&moteur.suivi(&info.id, "json")).filter(|p| fiche.is_some() && p.vivant());
+            let derniere = info.repo.as_deref().and_then(|depot| moteur.github.connue(depot));
+            (info, Suivi { fiche, derniere, tourne: processus.is_some(), processus, ..Suivi::default() })
+        };
+        let apps: Vec<_> = infos.into_iter().map(suivre).collect();
+        let ouvertes: Vec<_> = apps.iter().filter(|(_, s)| s.tourne).map(|(info, s)| (info.id.clone(), s.processus.clone())).collect();
+        moteur.memoire.lock().unwrap().apps = apps;
+        for (id, processus) in ouvertes {
+            moteur.surveiller(id, None, processus);
+        }
+        Ok(moteur)
+    }
+
+    pub fn dossier_des_applications(&self) -> PathBuf {
+        self.dossier.join("apps")
+    }
+
+    fn place(&self, id: &str) -> Place {
+        Place::new(&self.dossier_des_applications(), id)
+    }
+
+    /// Ce qu'on garde sur un programme ouvert : son processus (json) et son journal d'erreurs (log).
+    fn suivi(&self, id: &str, extension: &str) -> PathBuf {
+        self.dossier.join("suivi").join(format!("{id}.{extension}"))
+    }
+
+    pub fn liste(&self) -> Vec<App> {
+        let memoire = self.memoire.lock().unwrap();
+        memoire.apps.iter().map(|(info, suivi)| App { info: info.clone(), state: decrire(info, suivi, self.ordinateur) }).collect()
+    }
+
+    fn changer(&self, id: &str, changement: impl FnOnce(&mut Suivi)) {
+        if let Ok((_, suivi)) = self.memoire.lock().unwrap().trouver(id) {
+            changement(suivi);
+        }
+        self.signaler(id);
+    }
+
+    fn signaler(&self, id: &str) {
+        let _tour = self.tour.lock().unwrap();
+        let etat = self.memoire.lock().unwrap().trouver(id).map(|(info, suivi)| decrire(info, suivi, self.ordinateur));
+        if let Ok(etat) = etat {
+            (self.dehors.prevenir)(Evenement::Etat(Box::new(etat)));
+        }
+    }
+
+    /// Commence une action, si elle est permise et qu'aucune autre n'est en cours.
+    fn reserver(
+        self: &Arc<Self>,
+        id: &str,
+        visible: bool,
+        permis: impl FnOnce(&AppInfo, &Suivi) -> Result<(), String>,
+    ) -> Result<(AppInfo, Reservation), String> {
+        let (annuler, annule) = watch::channel(false);
+        let info = {
+            let mut memoire = self.memoire.lock().unwrap();
+            let (info, suivi) = memoire.trouver(id)?;
+            if suivi.action.is_some() {
+                return Err(format!("Une action est déjà en cours pour {}. Attends qu'elle finisse.", info.name));
+            }
+            permis(info, suivi)?;
+            suivi.action = Some(Action { annuler, visible, progres: None });
+            suivi.probleme = None;
+            info.clone()
+        };
+        let reservation = Reservation { moteur: self.clone(), id: id.to_owned(), annule };
+        self.signaler(id);
+        Ok((info, reservation))
+    }
+
+    // ---------------------------------------------------------------- Chercher
+
+    /// À l'ouverture, puis toutes les 30 minutes.
+    pub async fn boucle(self: Arc<Self>) {
+        loop {
+            let _ = self.chercher().await; // hors ligne : on réessaiera
+            self.mettre_a_jour_seul().await;
+            tokio::time::sleep(PERIODE).await;
+        }
+    }
+
+    /// Demandé par l'utilisateur : contrairement à la boucle, un échec général lui est dit.
+    pub async fn rafraichir(self: &Arc<Self>) -> Result<(), String> {
+        self.dehors.coffre.reessayer();
+        let fin = self.chercher().await.map_err(|e| Problem::from(e).message);
+        let moteur = self.clone();
+        spawn(async move { moteur.mettre_a_jour_seul().await });
+        fin
+    }
+
+    async fn chercher(self: &Arc<Self>) -> Result<(), Erreur> {
+        let _seule = self.recherche.lock().await;
+        self.regarder_docker().await;
+        let coffre = self.dehors.coffre.clone();
+        let _ = a_part(move || Ok(coffre.jeton().is_some())).await; // peut attendre l'ouverture du coffre : pas sur le fil des demandes
+        // Deux applications du même dépôt : une seule demande.
+        let depots: BTreeSet<_> = self.memoire.lock().unwrap().apps.iter().filter_map(|(info, _)| info.repo.clone()).collect();
+        for depot in depots {
+            let reponse = self.github.derniere(&depot).await;
+            self.noter(&depot, &reponse);
+            reponse.map(drop).or_else(|e| if e.du_depot() { Ok(()) } else { Err(e) })?;
+        }
+        Ok(())
+    }
+
+    /// Range la réponse de GitHub dans toutes les applications de ce dépôt.
+    fn noter(&self, depot: &str, reponse: &Result<Version, Erreur>) {
+        let concernees: Vec<_> = {
+            let mut memoire = self.memoire.lock().unwrap();
+            let concernees = memoire.apps.iter_mut().filter(|(info, _)| info.repo.as_deref() == Some(depot));
+            let noter = |(info, suivi): &mut (AppInfo, Suivi)| {
+                match reponse {
+                    Ok(version) => {
+                        suivi.derniere = Some(version.clone());
+                        if std::mem::take(&mut suivi.de_recherche) {
+                            suivi.probleme = None;
+                        }
+                    }
+                    // Hors ligne ou limite atteinte : ce qu'on savait reste vrai, et installer le dira mieux.
+                    Err(erreur) if erreur.du_depot() || *erreur == Erreur::JetonRefuse => {
+                        if erreur.du_depot() {
+                            suivi.derniere = None;
+                        }
+                        suivi.probleme = Some(erreur.clone().into());
+                        suivi.de_recherche = true;
+                    }
+                    Err(_) => {}
+                }
+                info.id.clone()
+            };
+            concernees.map(noter).collect()
+        };
+        concernees.iter().for_each(|id| self.signaler(id));
+    }
+
+    /// Les conteneurs vivent sans le launcher : leur état se demande à Docker.
+    async fn regarder_docker(&self) {
+        let installees: Vec<_> = {
+            let memoire = self.memoire.lock().unwrap();
+            memoire
+                .apps
+                .iter()
+                .filter(|(info, s)| info.kind == Kind::Docker && s.fiche.is_some() && s.action.is_none())
+                .map(|(info, _)| info.id.clone())
+                .collect()
+        };
+        for id in installees {
+            let (docker, projet) = (self.dehors.docker.clone(), id.clone());
+            if let Ok(tourne) = a_part(move || Ok(docker.tourne(&projet))).await {
+                self.changer(&id, |s| s.tourne = if s.action.is_none() { tourne } else { s.tourne });
+            }
+        }
+    }
+
+    /// Une par une : elles se partageraient la même connexion.
+    async fn mettre_a_jour_seul(self: &Arc<Self>) {
+        let ids: Vec<_> = {
+            let memoire = self.memoire.lock().unwrap();
+            if !memoire.reglages.auto_update {
+                return;
+            }
+            let voulue = |(info, suivi): &&(AppInfo, Suivi)| {
+                let refusee = suivi.fiche.as_ref().and_then(|f| f.refusee.as_ref());
+                decrire(info, suivi, self.ordinateur).updatable && refusee != suivi.derniere.as_ref().map(Version::numero).as_ref()
+            };
+            memoire.apps.iter().filter(voulue).map(|(info, _)| info.id.clone()).collect()
+        };
+        for id in ids {
+            // Ouverte ou déjà occupée : ce sera pour la prochaine fois.
+            if let Ok((info, reservation)) = self.reserver_mise_a_jour(&id) {
+                self.poser(info, reservation).await;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Installer
+
+    pub fn installer(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let (info, reservation) = self.reserver(id, true, |info, suivi| match info.kind {
+            Kind::Web => Err(format!("{} s'ouvre dans le navigateur : il n'y a rien à installer.", info.name)),
+            _ if suivi.fiche.is_some() => Err(format!("{} est déjà installée.", info.name)),
+            _ => Ok(()),
+        })?;
+        let moteur = self.clone();
+        spawn(async move { moteur.poser(info, reservation).await });
+        Ok(())
+    }
+
+    pub fn mettre_a_jour(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let (info, reservation) = self.reserver_mise_a_jour(id)?;
+        let moteur = self.clone();
+        spawn(async move { moteur.poser(info, reservation).await });
+        Ok(())
+    }
+
+    fn reserver_mise_a_jour(self: &Arc<Self>, id: &str) -> Result<(AppInfo, Reservation), String> {
+        self.reserver(id, true, |info, suivi| match suivi {
+            Suivi { fiche: None, .. } => Err(format!("{} n'est pas installée.", info.name)),
+            Suivi { tourne: true, .. } => Err(format!("{} est ouverte : arrête-la avant de la mettre à jour.", info.name)),
+            _ => Ok(()),
+        })
+    }
+
+    pub fn annuler(&self, id: &str) -> Result<(), String> {
+        if let Some(action) = &self.memoire.lock().unwrap().trouver(id)?.1.action {
+            let _ = action.annuler.send(true);
+        }
+        Ok(())
+    }
+
+    async fn poser(self: &Arc<Self>, info: AppInfo, mut reservation: Reservation) {
+        let fin = self.poser_version(&info, &mut reservation.annule).await;
+        // Réussie ou non : ce dont la fiche ne parle pas s'en va.
+        let (place, fiche) = (self.place(&info.id), self.fiche(&info.id));
+        let _ = a_part(move || {
+            place.menage(fiche.as_ref());
+            Ok(())
+        })
+        .await;
+        reservation.finir(fin);
+    }
+
+    fn fiche(&self, id: &str) -> Option<Fiche> {
+        self.memoire.lock().unwrap().trouver(id).ok()?.1.fiche.clone()
+    }
+
+    /// Écrite sur le disque d'abord : la mémoire ne doit pas promettre ce qu'une coupure effacerait.
+    fn enregistrer(&self, id: &str, fiche: Fiche) -> Result<(), Echec> {
+        self.place(id).enregistrer(&fiche)?;
+        self.changer(id, |s| s.fiche = Some(fiche));
+        Ok(())
+    }
+
+    fn avancer(self: &Arc<Self>, id: &str) -> impl Fn(Progress) + Send + Sync + 'static {
+        let (moteur, id) = (self.clone(), id.to_owned());
+        move |progres| {
+            moteur.changer(&id, |s| {
+                if let Some(action) = &mut s.action {
+                    action.progres = Some(progres);
+                }
+            })
+        }
+    }
+
+    async fn poser_version(self: &Arc<Self>, info: &AppInfo, annule: &mut watch::Receiver<bool>) -> Result<(), Echec> {
+        let depot = info.repo.as_deref().unwrap_or_default();
+        if info.kind == Kind::Docker {
+            let docker = self.dehors.docker.clone();
+            a_part(move || docker.pret()).await?; // avant de télécharger : rien ne sert de commencer sans lui
+        }
+        let reponse = tokio::select! {
+            reponse = self.github.derniere(depot) => reponse,
+            () = demande(annule) => return Err(Echec::Annule),
+        };
+        self.noter(depot, &reponse);
+        let version = reponse?;
+        let ancienne = self.fiche(&info.id);
+        if ancienne.as_ref().is_some_and(|f| f.actuelle.version == version.numero()) {
+            return Ok(()); // déjà la dernière
+        }
+        let Some((format, fichier)) = utile(info.kind, self.ordinateur, &version) else {
+            return Err(Echec::dire(format!("La version {} de {} n'est pas disponible sur ce système.", version.numero(), info.name)));
+        };
+
+        let (place, avancer) = (self.place(&info.id), self.avancer(&info.id));
+        let recu = place.recevoir(&self.github, depot, fichier, annule, self.avancer(&info.id)).await?;
+        avancer(Progress { phase: Phase::Install, done: 0, total: None });
+        let (suite, annulation, docker, app) = (place.clone(), annule.clone(), self.dehors.docker.clone(), info.clone());
+        let (numero, premiere) = (version.numero(), ancienne.is_none());
+        let posee = a_part(move || {
+            let dossier = suite.nouveau(&numero)?;
+            let chemin = suite.chemin(&dossier);
+            let programme = if let Some(format) = format {
+                let nom = app.repo.as_deref().and_then(|d| d.split('/').nth(1)).unwrap_or_default();
+                suite.remplir(format, &recu, &dossier, &[&app.id, &app.name, nom], &annulation)?
+            } else {
+                fs::rename(&recu, chemin.join(COMPOSE))?;
+                let demarre = docker.demarrer(&app.id, &suite.projet()?, &chemin.join(COMPOSE), true, &annulation);
+                if premiere && demarre.is_err() {
+                    let _ = docker.retirer(&app.id); // des conteneurs à moitié créés garderaient le port
+                }
+                demarre?;
+                COMPOSE.to_owned()
+            };
+            etape!("remplie");
+            Ok(Posee { version: numero, at: donnees::maintenant(), bytes: installation::taille(&chemin), dossier, programme })
+        })
+        .await?;
+
+        // La seule bascule : avant, l'ancienne version ; après, la nouvelle.
+        let docker = info.kind == Kind::Docker;
+        // Une version jamais ouverte ne vaut rien comme secours : on garde celle d'avant, qui a marché.
+        let precedente = ancienne.and_then(|f| f.precedente.or(Some(f.actuelle))).filter(|_| !docker);
+        self.enregistrer(&info.id, Fiche { actuelle: posee, precedente, refusee: None })?;
+        etape!("basculee");
+        if docker {
+            self.changer(&info.id, |s| s.tourne = true);
+        }
+        Ok(())
+    }
+
+    pub async fn desinstaller(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let (info, reservation) = self.reserver(id, true, |info, suivi| match suivi {
+            Suivi { fiche: None, .. } => Err(format!("{} n'est pas installée.", info.name)),
+            Suivi { tourne: true, .. } if info.kind == Kind::Release => Err(format!("{} est ouverte : arrête-la avant de la désinstaller.", info.name)),
+            _ => Ok(()),
+        })?;
+        let (place, fiche, docker, journal, processus) =
+            (self.place(id), self.fiche(id), self.dehors.docker.clone(), self.suivi(id, "log"), self.suivi(id, "json"));
+        let retiree = a_part(move || {
+            if info.kind == Kind::Docker {
+                docker.pret()?;
+                docker.retirer(&info.id)?;
+            } else if let Some(fiche) = &fiche {
+                installation::desinstallateur(&place.chemin(&fiche.actuelle.dossier));
+            }
+            place.oublier()?;
+            etape!("oubliee");
+            place.menage(None);
+            let _ = fs::remove_file(journal).and(fs::remove_file(processus));
+            Ok(())
+        })
+        .await;
+        if retiree.is_ok() {
+            self.changer(id, |s| (s.fiche, s.tourne) = (None, false));
+        }
+        reservation.finir(retiree);
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- Ouvrir et arrêter
+
+    pub async fn lancer(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let info = self.memoire.lock().unwrap().trouver(id)?.0.clone();
+        if info.kind == Kind::Web {
+            (self.dehors.navigateur)(info.url.as_deref().unwrap_or_default());
+            return Ok(());
+        }
+        let docker = info.kind == Kind::Docker;
+        let (info, mut reservation) = self.reserver(id, docker, |info, suivi| match suivi {
+            Suivi { fiche: None, .. } => Err(format!("{} n'est pas installée.", info.name)),
+            Suivi { tourne: true, .. } if !docker => Err(format!("{} est déjà ouverte.", info.name)),
+            _ => Ok(()),
+        })?;
+        let fin = if docker { self.lancer_docker(&info, &mut reservation.annule).await } else { self.lancer_programme(&info).await };
+        reservation.finir(fin);
+        Ok(())
+    }
+
+    async fn lancer_programme(self: &Arc<Self>, info: &AppInfo) -> Result<(), Echec> {
+        let fiche = self.fiche(&info.id).ok_or_else(|| Echec::dire(format!("{} n'est pas installée.", info.name)))?;
+        let (programme, journal) = (self.place(&info.id).programme(&fiche.actuelle), self.suivi(&info.id, "log"));
+        let lance = a_part(move || Ok(processus::lancer(&programme, &journal))).await?;
+        let enfant = match lance {
+            Ok(enfant) => enfant,
+            Err(erreur) => return Err(Echec::Probleme(self.revenir(&info.id, &erreur.to_string()))),
+        };
+        let processus = Processus::de(enfant.id());
+        let _ = donnees::ecrire(&self.suivi(&info.id, "json"), &processus);
+        self.changer(&info.id, |s| (s.tourne, s.processus, s.arret) = (true, processus.clone(), false));
+        self.surveiller(info.id.clone(), Some(enfant), processus);
+        Ok(())
+    }
+
+    /// Suit un programme jusqu'à sa fin. Sans `enfant` : il a été lancé par un launcher fermé depuis.
+    fn surveiller(self: &Arc<Self>, id: String, mut enfant: Option<Child>, processus: Option<Processus>) {
+        let (moteur, debut) = (self.clone(), Instant::now());
+        std::thread::spawn(move || {
+            let journal = moteur.suivi(&id, "log");
+            let pause = Duration::from_millis(if enfant.is_some() { 100 } else { 2000 });
+            let mut confirmee = false;
+            let fin = loop {
+                match &mut enfant {
+                    Some(enfant) => match enfant.try_wait() {
+                        Ok(None) => {}
+                        fin => break fin.ok().flatten(),
+                    },
+                    None if processus.as_ref().is_some_and(Processus::vivant) => {}
+                    None => break None,
+                }
+                if !confirmee && debut.elapsed() >= moteur.dehors.essai {
+                    confirmee = true;
+                    moteur.confirmer(&id);
+                }
+                processus::alleger(&journal);
+                std::thread::sleep(pause);
+            };
+            let voulu = moteur.memoire.lock().unwrap().trouver(&id).is_ok_and(|(_, s)| s.arret);
+            // Une fin normale, même rapide, n'est pas une panne : l'application était peut-être déjà ouverte ailleurs.
+            let panne = fin.filter(|fin| !confirmee && !voulu && !fin.success());
+            let probleme = panne.map(|fin| moteur.revenir(&id, &format!("{fin}\n{}", processus::fin_du_journal(&journal))));
+            let _ = fs::remove_file(moteur.suivi(&id, "json"));
+            moteur.changer(&id, |s| {
+                (s.tourne, s.processus) = (false, None);
+                if probleme.is_some() {
+                    (s.probleme, s.de_recherche) = (probleme, false);
+                }
+            });
+        });
+    }
+
+    /// La nouvelle version a démarré : l'ancienne peut partir.
+    fn confirmer(&self, id: &str) {
+        let Some(fiche) = self.fiche(id).filter(|f| f.precedente.is_some()) else { return };
+        let fiche = Fiche { precedente: None, ..fiche };
+        if self.enregistrer(id, fiche.clone()).is_ok() {
+            etape!("confirmee");
+            self.place(id).menage(Some(&fiche));
+        }
+    }
+
+    /// Elle ne démarre pas : remet la précédente s'il y en a une, et dit ce qui s'est passé.
+    fn revenir(&self, id: &str, detail: &str) -> Problem {
+        let nom = self.memoire.lock().unwrap().trouver(id).map(|(info, _)| info.name.clone()).unwrap_or_default();
+        if let Some(Fiche { actuelle, precedente: Some(ancienne), .. }) = self.fiche(id) {
+            let message =
+                format!("La version {} de {nom} s'est arrêtée aussitôt : la version {} a été remise. Tu peux l'ouvrir.", actuelle.version, ancienne.version);
+            let fiche = Fiche { actuelle: ancienne, precedente: None, refusee: Some(actuelle.version) };
+            if self.enregistrer(id, fiche.clone()).is_ok() {
+                etape!("revenue");
+                self.place(id).menage(Some(&fiche));
+                return Problem::avec(message, detail);
+            }
+        }
+        Problem::avec(format!("{nom} s'est arrêtée aussitôt ouverte. Réessaie ; si ça continue, désinstalle-la puis réinstalle-la."), detail)
+    }
+
+    async fn lancer_docker(self: &Arc<Self>, info: &AppInfo, annule: &mut watch::Receiver<bool>) -> Result<(), Echec> {
+        let fiche = self.fiche(&info.id).ok_or_else(|| Echec::dire(format!("{} n'est pas installée.", info.name)))?;
+        let (place, docker, id, annulation) = (self.place(&info.id), self.dehors.docker.clone(), info.id.clone(), annule.clone());
+        a_part(move || {
+            docker.pret()?;
+            // Sans chercher d'images : ouvrir doit marcher hors ligne, et ne pas changer de version.
+            if docker.tourne(&id) { Ok(()) } else { docker.demarrer(&id, &place.projet()?, &place.programme(&fiche.actuelle), false, &annulation) }
+        })
+        .await?;
+        self.changer(&info.id, |s| s.tourne = true);
+
+        let adresse = info.url.as_deref().unwrap_or_default();
+        let local = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(3)).build();
+        let local = local.map_err(|e| Echec::avec("Le launcher a rencontré une erreur. Réessaie.", e))?;
+        let repond = async {
+            while local.get(adresse).send().await.is_err() {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        };
+        tokio::select! {
+            () = repond => (self.dehors.navigateur)(adresse),
+            () = demande(annule) => return Err(Echec::Annule),
+            () = tokio::time::sleep(self.dehors.reponse) => {
+                return Err(Echec::avec(format!("{} a démarré mais ne répond pas encore. Réessaie dans une minute.", info.name), format!("Aucune réponse à {adresse}")));
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn arreter(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let (info, reservation) =
+            self.reserver(id, false, |info, suivi| if suivi.tourne { Ok(()) } else { Err(format!("{} n'est pas ouverte.", info.name)) })?;
+        let fin = if info.kind == Kind::Docker {
+            let (docker, projet) = (self.dehors.docker.clone(), info.id.clone());
+            let fin = a_part(move || docker.pret().and_then(|()| docker.arreter(&projet))).await;
+            if fin.is_ok() {
+                self.changer(id, |s| s.tourne = false);
+            }
+            fin
+        } else {
+            self.arreter_programme(&info).await
+        };
+        reservation.finir(fin);
+        Ok(())
+    }
+
+    async fn arreter_programme(&self, info: &AppInfo) -> Result<(), Echec> {
+        let processus = self.memoire.lock().unwrap().trouver(&info.id).ok().and_then(|(_, s)| {
+            s.arret = true;
+            s.processus.clone()
+        });
+        a_part(move || {
+            if let Some(processus) = processus {
+                processus.arreter(PATIENCE);
+            }
+            Ok(())
+        })
+        .await?;
+        // `surveiller` constate la fin et change l'état : on ne rend la main qu'après.
+        for _ in 0..60 {
+            if self.memoire.lock().unwrap().trouver(&info.id).is_ok_and(|(_, s)| !s.tourne) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err(Echec::dire(format!("{} ne s'est pas arrêtée. Ferme-la depuis sa fenêtre.", info.name)))
+    }
+
+    // ---------------------------------------------------------------- Bibliothèque et réglages
+
+    pub async fn ajouter(&self, adresse: &str) -> Result<App, String> {
+        let lire = |memoire: &Memoire| lire_adresse(adresse, &memoire.apps.iter().map(|(info, _)| info.clone()).collect::<Vec<_>>());
+        let depot = lire(&self.memoire.lock().unwrap())?.repo;
+        let mut suivi = Suivi::default();
+        if let Some(depot) = &depot {
+            match self.github.derniere(depot).await {
+                Ok(version) => suivi.derniere = Some(version),
+                Err(erreur @ (Erreur::Introuvable { .. } | Erreur::JetonRefuse)) => return Err(Problem::from(erreur).message),
+                // Pas encore de version, ou hors ligne : l'adresse est peut-être bonne, la prochaine recherche le dira.
+                Err(erreur) => (suivi.probleme, suivi.de_recherche) = (Some(erreur.into()), true),
+            }
+        }
+        let app = {
+            let mut memoire = self.memoire.lock().unwrap();
+            let info = lire(&memoire)?; // relue : une autre a pu être ajoutée pendant la demande
+            self.ecrire_liste(memoire.apps.iter().map(|(info, _)| info).chain([&info]))?;
+            let app = App { state: decrire(&info, &suivi, self.ordinateur), info: info.clone() };
+            memoire.apps.push((info, suivi));
+            app
+        };
+        (self.dehors.prevenir)(Evenement::Liste);
+        Ok(app)
+    }
+
+    pub fn retirer(&self, id: &str) -> Result<(), String> {
+        {
+            let mut memoire = self.memoire.lock().unwrap();
+            let (info, suivi) = memoire.trouver(id)?;
+            if !info.added {
+                return Err(format!("{} fait partie du catalogue : elle ne peut pas être retirée.", info.name));
+            }
+            if suivi.action.is_some() {
+                return Err(format!("Une action est en cours pour {}. Attends qu'elle finisse.", info.name));
+            }
+            if suivi.fiche.is_some() {
+                return Err(format!("{} est installée : désinstalle-la avant de la retirer.", info.name));
+            }
+            self.ecrire_liste(memoire.apps.iter().map(|(info, _)| info).filter(|info| info.id != id))?;
+            memoire.apps.retain(|(info, _)| info.id != id);
+        }
+        (self.dehors.prevenir)(Evenement::Liste);
+        Ok(())
+    }
+
+    /// Écrite avant de changer la mémoire : si le disque refuse, rien n'a bougé.
+    fn ecrire_liste<'a>(&self, infos: impl Iterator<Item = &'a AppInfo>) -> Result<(), String> {
+        let ajoutees: Vec<_> = infos.filter(|info| info.added).collect();
+        donnees::ecrire(&self.dossier.join("bibliotheque.json"), &ajoutees).map_err(|e| message(e.into()))
+    }
+
+    pub fn page(&self, id: &str) -> Result<(), String> {
+        let info = self.memoire.lock().unwrap().trouver(id)?.0.clone();
+        let page = info.repo.as_deref().map(page_des_versions).or(info.url).unwrap_or_default();
+        (self.dehors.navigateur)(&page);
+        Ok(())
+    }
+
+    pub fn mises_a_jour_seules(&self) -> bool {
+        self.memoire.lock().unwrap().reglages.auto_update
+    }
+
+    pub fn regler_mises_a_jour(&self, seules: bool) -> Result<(), String> {
+        let mut memoire = self.memoire.lock().unwrap();
+        let reglages = Reglages { auto_update: seules };
+        donnees::ecrire(&self.dossier.join("reglages.json"), &reglages).map_err(|e| message(e.into()))?;
+        memoire.reglages = reglages;
+        Ok(())
+    }
+
+    pub async fn a_un_jeton(&self) -> bool {
+        let coffre = self.dehors.coffre.clone();
+        a_part(move || Ok(coffre.jeton().is_some())).await.unwrap_or(false)
+    }
+
+    /// Enregistre le jeton (ou l'oublie), puis cherche tout de suite avec lui : un dépôt privé apparaît sans attendre.
+    pub async fn enregistrer_jeton(self: &Arc<Self>, jeton: String) -> Result<(), String> {
+        let coffre = self.dehors.coffre.clone();
+        a_part(move || coffre.enregistrer(&jeton).map_err(Echec::Probleme)).await.map_err(message)?;
+        let moteur = self.clone();
+        spawn(async move { moteur.chercher().await });
+        Ok(())
+    }
+
+    /// Une action est en cours : ce n'est pas le moment de redémarrer.
+    pub fn occupe(&self) -> bool {
+        self.memoire.lock().unwrap().apps.iter().any(|(_, s)| s.action.is_some())
+    }
+}
+
+fn message(echec: Echec) -> String {
+    match echec {
+        Echec::Annule => "Annulé.".into(),
+        Echec::Probleme(probleme) => probleme.message,
+    }
+}
+
+/// Des histoires entières, avec un faux GitHub local et de vrais programmes.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "scenarios.rs"]
+mod scenarios;

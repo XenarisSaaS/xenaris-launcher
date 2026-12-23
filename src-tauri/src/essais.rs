@@ -1,0 +1,76 @@
+//! De quoi essayer pour de vrai sans Internet ni application : un serveur HTTP local, des programmes en trois lignes, et des coupures.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Arrête net le programme à l'étape nommée par l'environnement, sans rien ranger. `COUPURE=nom` ou `COUPURE=nom:3` (la troisième fois).
+pub fn coupure(nom: &str) {
+    static PASSAGES: Mutex<u32> = Mutex::new(0);
+    let Ok(voulue) = std::env::var("COUPURE") else { return };
+    let (etape, fois) = voulue.split_once(':').unwrap_or((&voulue, "1"));
+    if etape == nom {
+        let mut passages = PASSAGES.lock().unwrap();
+        *passages += 1;
+        if passages.to_string() == fois {
+            std::process::abort();
+        }
+    }
+}
+
+pub fn attendre(mut condition: impl FnMut() -> bool) {
+    let debut = Instant::now();
+    while !condition() {
+        assert!(debut.elapsed() < Duration::from_secs(20), "attendu en vain");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Un programme exécutable : un script de quelques lignes.
+#[cfg(unix)]
+pub fn script(dossier: &Path, nom: &str, corps: &str) -> PathBuf {
+    let chemin = dossier.join(nom);
+    std::fs::write(&chemin, format!("#!/bin/sh\n{corps}\n")).unwrap();
+    std::fs::set_permissions(&chemin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    chemin
+}
+
+/// Répond à chaque demande avec la fonction donnée, et garde ce qu'il a reçu (ligne et en-têtes, en minuscules sauf la première ligne).
+pub struct Serveur {
+    pub adresse: String,
+    pub recues: Arc<Mutex<Vec<String>>>,
+}
+
+impl Serveur {
+    pub fn new(repondre: impl Fn(&str, &mut TcpStream) + Send + Sync + 'static) -> Self {
+        let ecoute = TcpListener::bind("127.0.0.1:0").unwrap();
+        let adresse = format!("http://{}/", ecoute.local_addr().unwrap());
+        let recues = Arc::new(Mutex::new(Vec::new()));
+        let (journal, repondre) = (recues.clone(), Arc::new(repondre));
+        std::thread::spawn(move || {
+            for connexion in ecoute.incoming().flatten() {
+                let (journal, repondre) = (journal.clone(), repondre.clone());
+                std::thread::spawn(move || {
+                    let mut connexion = connexion;
+                    let lignes = BufReader::new(connexion.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|l| !l.is_empty());
+                    let demande = lignes.enumerate().map(|(i, l)| if i == 0 { l } else { l.to_lowercase() }).collect::<Vec<_>>().join("\n");
+                    journal.lock().unwrap().push(demande.clone());
+                    repondre(&demande, &mut connexion);
+                });
+            }
+        });
+        Self { adresse, recues }
+    }
+}
+
+pub fn reponse(vers: &mut TcpStream, code: &str, en_tetes: &str, corps: &[u8]) {
+    let tete = format!("HTTP/1.1 {code}\r\nConnection: close\r\nContent-Length: {}\r\n{en_tetes}\r\n", corps.len());
+    let _ = vers.write_all(tete.as_bytes()).and_then(|()| vers.write_all(corps));
+}
+
+pub fn sha256(contenu: &[u8]) -> String {
+    let empreinte = ring::digest::digest(&ring::digest::SHA256, contenu);
+    empreinte.as_ref().iter().map(|o| format!("{o:02x}")).collect()
+}
