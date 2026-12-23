@@ -1,0 +1,147 @@
+import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
+import type { App, Settings } from '../contrat.ts';
+import type { Bridge } from '../pont.ts';
+import type { Gesture } from '../lib/action.ts';
+import { emptyLibrary, reduce, type Library, type LibraryEvent } from '../lib/library.ts';
+
+export interface State {
+  library: Library;
+  settings?: Settings;
+  /** La liste n'a pas pu être lue */
+  broken?: string;
+  /** Recherche de nouvelles versions : en cours, réussie, ou la phrase du refus */
+  refresh?: 'busy' | 'done' | { error: string };
+}
+
+const SEEN = 'xenaris.versions-vues';
+/** Le temps qu'un changement d'état arrive après la fin d'une commande : sans lui, le bouton clignoterait entre les deux. */
+const GRACE = 700;
+
+function readSeen(): Record<string, string> {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(SEEN) ?? '{}');
+    return kept && typeof kept === 'object' ? (kept as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** L'état du launcher et les gestes qui le changent. Une seule instance, créée au démarrage. */
+export function createLauncher(bridge: Bridge) {
+  let state: State = { library: emptyLibrary(readSeen()) };
+  const listeners = new Set<() => void>();
+  /** Annulations demandées : le refus qui suit n'est pas une erreur */
+  const cancelled = new Set<string>();
+
+  const set = (patch: Partial<State>) => {
+    state = { ...state, ...patch };
+    for (const listener of listeners) listener();
+  };
+  const tell = (event: LibraryEvent) => {
+    const library = reduce(state.library, event);
+    if (library === state.library) return;
+    if (library.seen !== state.library.seen) localStorage.setItem(SEEN, JSON.stringify(library.seen));
+    set({ library });
+  };
+
+  let listening = false;
+  const load = async () => {
+    try {
+      // Écouter d'abord : un changement survenu pendant la lecture de la liste n'est pas perdu.
+      if (!listening) {
+        await bridge.listen({ state: (next) => tell({ type: 'state', state: next, at: performance.now() }), apps: () => void load() });
+        listening = true;
+      }
+      tell({ type: 'asked-list' });
+      const apps = await bridge.call('list');
+      tell({ type: 'listed', apps });
+      set({ broken: undefined });
+    } catch (error) {
+      // Une liste déjà à l'écran vaut mieux qu'une page d'erreur.
+      if (!state.library.apps) set({ broken: messageOf(error) });
+    }
+  };
+
+  const run = async (gesture: Gesture, id: string) => {
+    if (gesture === 'cancel') cancelled.add(id);
+    else cancelled.delete(id);
+    // Ouvrir l'application, c'est avoir vu où elle en est.
+    if (gesture === 'open') tell({ type: 'read', id });
+    if (gesture !== 'open_page') tell({ type: 'sent', id, gesture });
+    try {
+      await bridge.call(gesture, { id });
+      setTimeout(() => tell({ type: 'settled', id, gesture }), GRACE);
+    } catch (error) {
+      if (cancelled.has(id) && gesture !== 'cancel') tell({ type: 'settled', id, gesture });
+      else tell({ type: 'refused', id, message: messageOf(error) });
+    }
+  };
+
+  const change = async (request: Promise<Settings>) => set({ settings: await request });
+
+  return {
+    snapshot: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    start: () => {
+      void load();
+      // Ils ne bloquent pas la bibliothèque. En cas d'échec, leur page redemande et dit ce qui ne va pas.
+      change(bridge.call('settings')).catch(() => {});
+    },
+    load,
+    run: (gesture: Gesture, id: string) => void run(gesture, id),
+    read: (id: string) => tell({ type: 'read', id }),
+    refresh: async () => {
+      if (state.refresh === 'busy') return;
+      set({ refresh: 'busy' });
+      try {
+        await bridge.call('refresh');
+        set({ refresh: 'done' });
+      } catch (error) {
+        set({ refresh: { error: messageOf(error) } });
+      }
+    },
+    /** Refusé, l'ajout le dit sous le champ : l'erreur revient à la fenêtre qui le demande. */
+    add: async (address: string): Promise<App> => {
+      const app = await bridge.call('add', { address });
+      await load();
+      return app;
+    },
+    /** Vrai si l'application est bien partie ; sinon, sa page dit pourquoi. */
+    remove: async (id: string): Promise<boolean> => {
+      try {
+        await bridge.call('remove', { id });
+      } catch (error) {
+        tell({ type: 'refused', id, message: messageOf(error) });
+        return false;
+      }
+      await load();
+      return true;
+    },
+    saveSettings: (patch: { autoUpdate?: boolean; startWithComputer?: boolean }) => change(bridge.call('save_settings', patch)),
+    saveToken: (token: string) => change(bridge.call('save_token', { token })),
+    loadSettings: () => change(bridge.call('settings')),
+  };
+}
+
+export type Launcher = ReturnType<typeof createLauncher>;
+
+export const LauncherContext = createContext<Launcher | null>(null);
+
+export function useLauncher(): Launcher {
+  const launcher = useContext(LauncherContext);
+  if (!launcher) throw new Error('useLauncher doit être utilisé sous <LauncherContext>');
+  return launcher;
+}
+
+/** Une partie de l'état ; le composant ne se redessine que si elle change. `select` rend une valeur stable. */
+export function useLaunched<T>(select: (state: State) => T): T {
+  const launcher = useLauncher();
+  return useSyncExternalStore(launcher.subscribe, () => select(launcher.snapshot()));
+}
+
+export const useApp = (id: string) => useLaunched(useCallback((s: State) => s.library.apps?.find((app) => app.info.id === id), [id]));
