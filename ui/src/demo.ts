@@ -31,8 +31,8 @@ const CATALOG: App[] = [
     info: {
       id: 'xensecure',
       name: 'XenSecure',
-      tagline: 'L’état de sécurité de toutes tes applis, et ce qu’il faut corriger.',
-      description: 'XenSecure analyse tes projets, trie les failles par gravité et propose une correction pour chacune. Tout reste sur ton ordinateur.',
+      tagline: 'L’état de sécurité de toutes tes applis, et ce qu’il faut corriger',
+      description: 'XenSecure analyse tes projets, explique leurs failles et propose des corrections. Tout tourne sur ton PC, sans Docker.',
       kind: 'release',
       repo: 'XenarisSaaS/XenSecure',
       icon: 'xensecure',
@@ -44,8 +44,8 @@ const CATALOG: App[] = [
     info: {
       id: 'xensecure-serveur',
       name: 'XenSecure Serveur',
-      tagline: 'Le même tableau de bord, allumé en permanence pour toute l’équipe.',
-      description: 'La version qui tourne avec Docker : elle surveille tes projets jour et nuit, et s’ouvre depuis n’importe quel navigateur du réseau.',
+      tagline: 'XenSecure en continu, dans Docker, ouvert depuis ton navigateur',
+      description: 'Le tableau de bord et son moteur de scan, dans deux conteneurs qui restent allumés. Il faut Docker. Désinstaller arrête les conteneurs et garde tes données.',
       kind: 'docker',
       repo: 'XenarisSaaS/XenSecure',
       url: 'http://localhost:3000',
@@ -56,15 +56,15 @@ const CATALOG: App[] = [
       id: 'xensecure-serveur',
       status: 'ready',
       updatable: false,
-      installed: { version: 'v1.4.0', at: ago(3), bytes: 612 * MB },
-      latest: { version: 'v1.4.0', at: ago(4), notes: SERVER_NOTES, page: 'https://github.com/XenarisSaaS/XenSecure/releases' },
+      installed: { version: 'v1.4.0', at: ago(3), bytes: 2900 },
+      latest: { version: 'v1.4.0', at: ago(4), bytes: 2900, notes: SERVER_NOTES, page: 'https://github.com/XenarisSaaS/XenSecure/releases' },
     },
   },
   {
     info: {
       id: 'bidule',
       name: 'Bidule',
-      tagline: 'Une application inventée, pour essayer les mises à jour.',
+      tagline: 'Une application inventée, pour essayer les mises à jour',
       description: 'Bidule n’existe pas. Elle montre ce que fait le launcher quand une nouvelle version sort.',
       kind: 'release',
       repo: 'exemple/bidule',
@@ -82,7 +82,7 @@ const CATALOG: App[] = [
     info: {
       id: 'trucmuche',
       name: 'Trucmuche',
-      tagline: 'Une application inventée, qui n’existe que pour un autre système.',
+      tagline: 'Une application inventée, publiée pour un autre système',
       description: 'Trucmuche n’existe pas non plus. Elle montre ce que dit le launcher quand rien n’est publié pour cet ordinateur.',
       kind: 'release',
       repo: 'exemple/trucmuche',
@@ -126,20 +126,23 @@ export function demo(): Bridge {
     const total = latest?.bytes;
     const step = (phase: Phase, done: number) => change(id, { status: 'working', problem: undefined, progress: { phase, done, total } });
     jobs.add(id);
-    const size = total ?? 240 * MB;
-    for (let done = 0; done < size; done += (size / 80) * (0.5 + Math.random())) {
+    const size = total ?? 64 * MB;
+    for (let done = 0; done < size; done += (size / (size > MB ? 80 : 3)) * (0.5 + Math.random())) {
       step('download', Math.round(done));
       await wait(TICK);
       if (!jobs.has(id)) return change(id, { ...before, progress: undefined });
     }
     step('download', size);
-    for (const [phase, ms] of [['verify', 900], ['install', 1600]] as const) {
+    for (const [phase, ms] of [['verify', 900], ['install', find(id).info.kind === 'docker' ? 6000 : 1600]] as const) {
       step(phase, 0);
       await wait(ms);
       if (!jobs.has(id)) return change(id, { ...before, progress: undefined });
     }
     jobs.delete(id);
-    change(id, { status: 'ready', updatable: false, progress: undefined, installed: { version: latest?.version ?? '1.0.0', at: new Date().toISOString(), bytes: installed?.bytes ?? Math.round(size * 2.4) } });
+    const next = { updatable: false, installed: { version: latest?.version ?? '1.0.0', at: new Date().toISOString(), bytes: installed?.bytes ?? Math.round(size * 2.4) } };
+    // Comme la coquille : la version d'abord, la fin du travail ensuite. Un serveur est allumé dès qu'il est installé.
+    change(id, next);
+    change(id, { status: find(id).info.kind === 'docker' ? 'running' : 'ready', progress: undefined });
   };
 
   // Comme le vrai launcher : une nouvelle version s'installe seule, si le réglage le veut et si l'application ne tourne pas.
@@ -165,11 +168,12 @@ export function demo(): Bridge {
     cancel: async ({ id }) => void jobs.delete(id),
     open: async ({ id }) => {
       const { info } = find(id);
-      await wait(700);
       if (info.kind === 'web') return;
+      change(id, { problem: undefined, ...(info.kind === 'docker' && { status: 'working' }) });
+      await wait(info.kind === 'docker' ? 1400 : 700);
       if (info.kind === 'docker' && dockerAsleep) {
         dockerAsleep = false;
-        change(id, { problem: { message: 'Docker ne répond pas. Démarre Docker, puis clique sur Ouvrir.', detail: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.' } });
+        change(id, { status: 'ready', problem: { message: 'Docker ne répond pas. Démarre Docker, puis clique sur Ouvrir.', detail: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.' } });
         return;
       }
       change(id, { status: 'running', problem: undefined });
@@ -179,6 +183,7 @@ export function demo(): Bridge {
       change(id, { status: 'ready' });
     },
     uninstall: async ({ id }) => {
+      change(id, { status: 'working', problem: undefined });
       await wait(900);
       change(id, { status: 'absent', installed: undefined, updatable: false, problem: undefined });
     },
@@ -192,7 +197,7 @@ export function demo(): Bridge {
       const repo = github ? `${owner}/${name}` : undefined;
       const id = (repo ?? url.host).toLowerCase().replaceAll(/[^a-z0-9]+/g, '-');
       if (apps.some((a) => a.info.id === id || (repo && a.info.repo?.toLowerCase() === repo.toLowerCase()))) throw new Error('Cette application est déjà dans ta bibliothèque.');
-      const info: AppInfo = { id, name: github ? name! : url.host, tagline: github ? `Le dépôt ${repo} de GitHub.` : 'Un site, à portée de clic.', description: '', kind: github ? 'release' : 'web', added: true, ...(github ? { repo } : { url: url.href }) };
+      const info: AppInfo = { id, name: github ? name! : url.host, tagline: github ? `Le dépôt ${repo} de GitHub` : 'Un site, à portée de clic', description: '', kind: github ? 'release' : 'web', added: true, ...(github ? { repo } : { url: url.href }) };
       const state: AppState = github
         ? { id, status: 'absent', updatable: false, latest: { version: '1.0.0', at: ago(12), bytes: 64 * MB, notes: 'Première version.', page: `${url.href}/releases` } }
         : { id, status: 'ready', updatable: false };

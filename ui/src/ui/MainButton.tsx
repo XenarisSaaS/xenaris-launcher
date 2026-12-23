@@ -9,7 +9,7 @@ import { amount } from '../lib/format.ts';
  * LE bouton d'une application. C'est toujours le même élément, d'Installer à Ouvrir : il garde le focus et sa place,
  * seul son contenu change. Pendant un travail, une jauge le recouvre.
  */
-export function MainButton({ app, small = false, ref }: { app: App; small?: boolean; ref?: Ref<HTMLButtonElement> }) {
+export function MainButton({ app, small = false, className = '', ref }: { app: App; small?: boolean; className?: string; ref?: Ref<HTMLButtonElement> }) {
   const launcher = useLauncher();
   const { id, name } = app.info;
   const sent = useLaunched((s) => s.library.sent[id]);
@@ -23,7 +23,7 @@ export function MainButton({ app, small = false, ref }: { app: App; small?: bool
   const percent = done === undefined ? '' : `${done}\u00a0%`;
 
   return (
-    <span className={`relative flex ${small ? '' : 'w-full sm:w-88'}`}>
+    <span className={`relative flex ${className}`}>
       <button
         ref={ref}
         type="button"

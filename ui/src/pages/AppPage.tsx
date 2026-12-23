@@ -3,9 +3,9 @@ import { useMemo, useRef, useState } from 'react';
 import type { App } from '../contrat.ts';
 import { useApp, useLaunched, useLauncher } from '../app/launcher.ts';
 import { go, link, useOffline } from '../app/route.ts';
-import { canRemove, canUninstall, hint, inkOf, sideButton } from '../lib/action.ts';
+import { canRemove, canUninstall, diskSize, downloadSize, hint, inkOf, sideButton } from '../lib/action.ts';
 import { buttonClass } from '../lib/classes.ts';
-import { host, longDate, size, timeAgo, version } from '../lib/format.ts';
+import { longDate, size, timeAgo, version } from '../lib/format.ts';
 import { quietFrom } from '../lib/library.ts';
 import { fold, parseNotes } from '../lib/notes.ts';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
@@ -81,10 +81,12 @@ function Loaded({ app }: { app: App }) {
           )}
         </div>
       </div>
-      {state.status === 'unavailable' && <span className="sr-only">Indisponible sur ce système</span>}
     </article>
   );
 }
+
+/** Un nom plus long passe en plus petit */
+const LONG = 20;
 
 function Hero({ app }: { app: App }) {
   const { info } = app;
@@ -94,19 +96,24 @@ function Hero({ app }: { app: App }) {
   const settings = useLaunched((s) => s.settings);
   const quiet = useLaunched((s) => quietFrom(s.library, app));
   const offline = useOffline();
-  const side = sideButton(app);
+  const sent = useLaunched((s) => s.library.sent[info.id]);
+  const side = sideButton(app, sent);
   const line = hint(app, { speed, settings, quietFrom: quiet, offline });
 
+  // Un site n'a ni version ni nouveautés : son affiche prend toute la hauteur au lieu de finir dans le vide.
+  const alone = info.kind === 'web' && !info.description && !app.state.problem;
+
   return (
-    <header className="@container relative border-b border-line">
+    <header className={`@container relative ${alone ? '' : 'border-b border-line'}`}>
       <Poster id={info.id} ink={inkOf(app)} className="hero-poster" />
-      <div className={`${FRAME} relative flex min-h-[clamp(27rem,64dvh,42rem)] flex-col justify-end pt-56 pb-9`}>
-        <h1 tabIndex={-1} className="title-hero max-w-[14ch] text-balance wrap-break-word sm:max-w-none">
+      <div className={`${FRAME} relative flex flex-col justify-end pt-56 pb-9 ${alone ? 'min-h-[calc(100dvh-3rem)] md:min-h-dvh' : 'min-h-[clamp(27rem,64dvh,42rem)]'}`}>
+        <h1 tabIndex={-1} className={`text-balance wrap-anywhere ${info.name.length > LONG ? 'title-hero-long line-clamp-4 max-w-xl pb-1' : 'title-hero'}`}>
           {info.name}
         </h1>
         {info.tagline && <p className="mt-3 max-w-[44ch] text-[17px] leading-snug text-pretty text-ink-2">{info.tagline}</p>}
         <div className="mt-7 flex flex-wrap items-center gap-2.5">
-          <MainButton app={app} ref={main} />
+          {/* Étroit : le menu reste à côté du bouton, sauf si un troisième doit prendre la ligne suivante. */}
+          <MainButton app={app} ref={main} className={`${side ? 'w-full' : 'flex-1'} sm:w-88 sm:flex-none`} />
           {side && (
             <button
               type="button"
@@ -139,7 +146,7 @@ function AppMenu({ app }: { app: App }) {
   if (info.repo) items.push({ label: 'Page des versions', icon: <ExternalLink className="size-4" />, onSelect: () => launcher.run('open_page', info.id) });
   if (info.kind !== 'web') items.push({ label: 'Chercher une mise à jour', icon: <RefreshCw className="size-4" />, onSelect: () => void launcher.refresh() });
   if (canUninstall(app))
-    items.push({ label: 'Désinstaller', icon: <Trash2 className="size-4" />, destructive: true, blocked: state.status === 'running' ? 'Arrête-la d’abord' : undefined, onSelect: () => setAsking(true) });
+    items.push({ label: 'Désinstaller', icon: <Trash2 className="size-4" />, destructive: true, blocked: state.status === 'running' && info.kind === 'release' ? 'Arrête-la d’abord' : undefined, onSelect: () => setAsking(true) });
   if (canRemove(app))
     items.push({ label: 'Retirer de la bibliothèque', icon: <PackageX className="size-4" />, destructive: true, onSelect: () => void launcher.remove(info.id).then((done) => done && go(link.library)) });
 
@@ -162,7 +169,8 @@ function AppMenu({ app }: { app: App }) {
 }
 
 /** Version, taille, date : les faits, sur une ligne. Rien d'inconnu n'est affiché. */
-function Facts({ app: { info, state } }: { app: App }) {
+function Facts({ app }: { app: App }) {
+  const { info, state } = app;
   const launcher = useLauncher();
   const { installed, latest } = state;
   const facts: { label: string; value: string; note?: string }[] = [];
@@ -173,13 +181,13 @@ function Facts({ app: { info, state } }: { app: App }) {
     facts.push({
       label: 'Version',
       value: version(shown.version),
-      note: behind ? `${version(latest.version)} disponible` : installed ? `Installée ${timeAgo(installed.at)}` : 'Pas installée',
+      note: behind ? `${version(latest.version)} disponible` : installed ? `Installée ${timeAgo(installed.at)}`.trimEnd() : 'Pas installée',
     });
   }
-  if (installed?.bytes) facts.push({ label: 'Taille', value: size(installed.bytes), note: 'Sur le disque' });
-  else if (latest?.bytes) facts.push({ label: 'Taille', value: size(latest.bytes), note: 'À télécharger' });
-  if (latest) facts.push({ label: 'Dernière version', value: longDate(latest.at), note: `Publiée ${timeAgo(latest.at)}` });
-  if (info.kind === 'web' && info.url) facts.push({ label: 'Adresse', value: host(info.url), note: 'S’ouvre dans ton navigateur' });
+  const [onDisk, toDownload] = [diskSize(app), downloadSize(app)];
+  if (onDisk) facts.push({ label: 'Taille', value: size(onDisk), note: 'Sur le disque' });
+  else if (toDownload && !installed) facts.push({ label: 'Taille', value: size(toDownload), note: 'À télécharger' });
+  if (latest && longDate(latest.at)) facts.push({ label: 'Dernière version', value: longDate(latest.at), note: `Publiée ${timeAgo(latest.at)}` });
   if (facts.length === 0) return null;
 
   return (

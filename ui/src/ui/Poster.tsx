@@ -10,9 +10,11 @@ const Drawing = memo(function Drawing({ id }: { id: string }) {
       <svg {...frame}>
         <path className="poster-plan" d={d} />
       </svg>
-      <svg {...frame} className="poster-ink">
-        <path d={d} />
-      </svg>
+      <div className="poster-ink">
+        <svg {...frame}>
+          <path d={d} />
+        </svg>
+      </div>
     </>
   );
 });

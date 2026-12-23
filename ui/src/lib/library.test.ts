@@ -40,6 +40,32 @@ test('le geste envoyé disparaît à la première nouvelle, sauf annuler et arr�
   assert.equal(reduce(cancelling, { type: 'settled', id: 'a', gesture: 'install' }).sent.a, 'cancel');
 });
 
+test('ouvrir et désinstaller gardent leur nom jusqu’au bout, malgré les états intermédiaires', () => {
+  const library = play([{ type: 'listed', apps: [app('a', { status: 'ready', installed: at('1.0') })] }, { type: 'sent', id: 'a', gesture: 'open' }]);
+  // La coquille efface d'abord l'ancien problème, l'application n'est pas encore ouverte.
+  assert.equal(reduce(library, state('a', { status: 'ready', installed: at('1.0') })).sent.a, 'open');
+  assert.equal(reduce(library, state('a', { status: 'working', installed: at('1.0') })).sent.a, 'open');
+  assert.equal(reduce(library, state('a', { status: 'running', installed: at('1.0') })).sent.a, undefined);
+  assert.equal(reduce(library, state('a', { status: 'ready', problem: { message: 'Raté.' } })).sent.a, undefined);
+  const removing = play([{ type: 'sent', id: 'a', gesture: 'uninstall' }, state('a', { status: 'working', installed: at('1.0') }), state('a', { status: 'working' })], library);
+  assert.equal(removing.sent.a, 'uninstall');
+  assert.equal(reduce(removing, state('a', { status: 'absent' })).sent.a, undefined);
+});
+
+test('annuler répond tout de suite, mais se voit jusqu’à l’arrêt du travail', () => {
+  const library = play([{ type: 'listed', apps: [app('a')] }, download('a', 10, 0), { type: 'sent', id: 'a', gesture: 'cancel' }, { type: 'settled', id: 'a', gesture: 'cancel' }]);
+  assert.equal(library.sent.a, 'cancel');
+  assert.equal(reduce(library, state('a', { status: 'absent' })).sent.a, undefined);
+});
+
+test('un retour à la version d’avant n’est pas une mise à jour faite toute seule', () => {
+  const library = play([
+    { type: 'listed', apps: [app('a', { status: 'ready', installed: at('1.1') })] },
+    state('a', { status: 'ready', installed: at('1.0'), updatable: true, problem: { message: 'La version 1.1 s’est arrêtée aussitôt.' } }),
+  ]);
+  assert.equal(quietFrom(library, find(library, 'a')), undefined);
+});
+
 test('un refus s’affiche sur l’application, sans écraser ce que le launcher a déjà dit', () => {
   const library = play([{ type: 'listed', apps: [app('a'), app('b', { problem: { message: 'Docker ne répond pas.', detail: 'code 1' } })] }]);
   assert.equal(find(reduce(library, { type: 'refused', id: 'a', message: 'Plus de place.' }), 'a').state.problem?.message, 'Plus de place.');
@@ -92,9 +118,16 @@ test('lecteur d’écran : les étapes et les quarts, pas chaque pour cent', () 
   for (let done = 0; done <= 100_000; done += 1000) hear(download('Essai', done, done));
   hear(state('Essai', { status: 'working', progress: { phase: 'verify', done: 0 } }));
   hear(state('Essai', { status: 'working', progress: { phase: 'install', done: 0 } }));
+  hear(state('Essai', { status: 'working', progress: { phase: 'install', done: 0 }, installed: at('1.0') }));
   hear(state('Essai', { status: 'ready', installed: at('1.0') }));
   hear(state('Essai', { status: 'running', installed: at('1.0') }));
   hear(state('Essai', { status: 'ready', installed: at('1.0'), problem: { message: 'S’est fermée toute seule.' } }));
+  hear(state('Essai', { status: 'working', installed: at('1.0') }));
+  hear(state('Essai', { status: 'working' }));
+  hear(state('Essai', { status: 'absent' }));
+  hear(download('Essai', 0, 0));
+  hear({ type: 'sent', id: 'Essai', gesture: 'cancel' });
+  hear(state('Essai', { status: 'absent' }));
   assert.deepEqual(heard, [
     'Essai : téléchargement en cours',
     'Essai : 25 %',
@@ -105,6 +138,9 @@ test('lecteur d’écran : les étapes et les quarts, pas chaque pour cent', () 
     'Essai : installation terminée',
     'Essai : en cours',
     'Essai : S’est fermée toute seule.',
+    'Essai : désinstallée',
+    'Essai : téléchargement en cours',
+    'Essai : annulé',
   ]);
 });
 

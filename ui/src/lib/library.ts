@@ -43,8 +43,15 @@ const without = <T>(record: Record<string, T>, id: string): Record<string, T> =>
   return rest;
 };
 
-/** L'état dit-il que le geste a pris ? La progression continue d'arriver pendant qu'on annule, et l'application tourne encore pendant qu'on l'arrête. */
-const answers = (gesture: Gesture, { status }: AppState) => (gesture === 'cancel' ? status !== 'working' : gesture === 'stop' ? status !== 'running' : true);
+/**
+ * L'état dit-il que le geste a pris fin ? Chaque geste émet d'abord un état intermédiaire : la progression continue d'arriver
+ * pendant qu'on annule, l'application tourne encore pendant qu'on l'arrête. Installer et mettre à jour ont, eux, leurs propres étapes à montrer.
+ */
+function answers(gesture: Gesture, { status, problem }: AppState): boolean {
+  if (gesture === 'install' || gesture === 'update' || problem) return true;
+  if (gesture === 'open') return status === 'running';
+  return gesture === 'stop' ? status !== 'running' : status !== 'working';
+}
 
 /** La vitesse se mesure sur une demi-seconde au moins, puis se lisse : le chiffre reste lisible. */
 function paceOf(previous: Pace | undefined, { status, progress }: AppState, at: number): Pace | undefined {
@@ -57,12 +64,15 @@ function paceOf(previous: Pace | undefined, { status, progress }: AppState, at: 
   return { at, done, speed: previous.speed === undefined ? now : previous.speed * 0.7 + now * 0.3 };
 }
 
-/** Première rencontre avec une version, ou mise à jour demandée : elle est connue. Sinon on garde l'ancienne, pour pouvoir le dire. */
-function know(library: Library, { id, status, installed }: AppState): Pick<Library, 'seen' | 'asked'> {
+/**
+ * Première rencontre avec une version, ou mise à jour demandée : elle est connue. Sinon on garde l'ancienne, pour pouvoir le dire.
+ * Encore à mettre à jour : ce n'est pas une nouveauté mais un retour à la version d'avant, dont `problem` parle déjà.
+ */
+function know(library: Library, { id, status, installed, updatable }: AppState): Pick<Library, 'seen' | 'asked'> {
   const { seen, asked } = library;
   if (!installed) return status === 'absent' ? { seen: without(seen, id), asked: without(asked, id) } : { seen, asked };
   if (seen[id] === installed.version) return { seen, asked };
-  if (seen[id] !== undefined && !asked[id]) return { seen, asked };
+  if (seen[id] !== undefined && !asked[id] && !updatable) return { seen, asked };
   return { seen: { ...seen, [id]: installed.version }, asked: without(asked, id) };
 }
 
@@ -91,7 +101,7 @@ export function reduce(library: Library, event: LibraryEvent): Library {
       const known = library.apps?.find((app) => app.info.id === id);
       if (!known) return next;
       next.apps = library.apps?.map((app) => (app === known ? { info: app.info, state } : app));
-      next.said = announcement(known, state) ?? library.said;
+      next.said = announcement(known, state, sent) ?? library.said;
       return next;
     }
 
@@ -103,6 +113,8 @@ export function reduce(library: Library, event: LibraryEvent): Library {
       };
 
     case 'settled':
+      // « Annuler » répond tout de suite, l'arrêt vient après : on attend que le travail cesse.
+      if (event.gesture === 'cancel' && library.apps?.find((app) => app.info.id === event.id)?.state.status === 'working') return library;
       return library.sent[event.id] === event.gesture ? { ...library, sent: without(library.sent, event.id) } : library;
 
     case 'refused': {

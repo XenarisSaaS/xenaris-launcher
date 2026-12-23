@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type SubmitEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import type { Settings } from '../contrat.ts';
 import { useLaunched, useLauncher } from '../app/launcher.ts';
 import { buttonClass, inputClass } from '../lib/classes.ts';
@@ -10,10 +10,15 @@ export function SettingsPage() {
   const settings = useLaunched((s) => s.settings);
   const [error, setError] = useState<string>();
 
-  const retry = () => {
-    setError(undefined);
-    launcher.loadSettings().catch((reason: Error) => setError(reason.message));
-  };
+  const load = useCallback(() => {
+    launcher.loadSettings().then(
+      () => setError(undefined),
+      (reason: Error) => setError(reason.message),
+    );
+  }, [launcher]);
+
+  // Relus à chaque visite : le démarrage avec l'ordinateur se change aussi dans les paramètres du système.
+  useEffect(load, [load]);
 
   return (
     <div className="mx-auto max-w-350 px-5 pt-9 pb-16 sm:px-8 lg:px-10 lg:pt-16">
@@ -25,7 +30,7 @@ export function SettingsPage() {
         {settings ? (
           <Loaded settings={settings} />
         ) : error ? (
-          <Broken title="Les réglages ne s’ouvrent pas" message={error} onRetry={retry} />
+          <Broken title="Les réglages ne s’ouvrent pas" message={error} onRetry={load} />
         ) : (
           <Waiting label="Chargement des réglages" className="space-y-9">
             <Skeleton className="h-40" />

@@ -110,7 +110,7 @@ function Summary({ apps, installed }: { apps: App[]; installed: number }) {
 function Card({ app }: { app: App }) {
   const { info, state } = app;
   const quiet = useLaunched((s) => quietFrom(s.library, app) !== undefined);
-  const { text, tone } = cardNote(app, quiet);
+  const { text, tone } = cardNote(app, { quiet });
   return (
     <li className="card group relative flex flex-col overflow-hidden">
       <Poster id={info.id} ink={inkOf(app)} className="h-40 border-b border-line" />

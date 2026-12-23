@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { App, AppInfo, AppState } from '../contrat.ts';
-import { canRemove, canUninstall, cardNote, hint, inkOf, mainButton, progressOf, sideButton, statusLine } from './action.ts';
+import { canRemove, canUninstall, cardNote, diskSize, hint, inkOf, mainButton, progressOf, sideButton, statusLine } from './action.ts';
 
 const plain = (text: string) => text.replaceAll(/[\u00a0\u202f]/g, ' ');
 const installed = { version: '1.4.0', at: '2026-12-01T10:00:00Z', bytes: 214_000_000 };
@@ -43,6 +43,8 @@ test('à côté : annuler ce qui avance, arrêter ce qui tourne, sinon rien', ()
   assert.equal(sideButton(working('download'))?.gesture, 'cancel');
   assert.equal(sideButton(app({ status: 'running' }))?.gesture, 'stop');
   assert.equal(sideButton(app({ status: 'ready' })), undefined);
+  assert.equal(sideButton(app({ status: 'working', installed }), 'uninstall'), undefined);
+  assert.equal(sideButton(working('download'), 'cancel'), undefined);
 });
 
 test('avancement et encre de l’affiche', () => {
@@ -63,7 +65,10 @@ test('l’état en deux mots', () => {
   assert.deepEqual(statusLine(app({ status: 'running' })), { text: 'En cours', tone: 'good' });
   assert.deepEqual(statusLine(app({ status: 'ready', updatable: true })), { text: 'Mise à jour prête', tone: 'ink' });
   assert.deepEqual(statusLine(app({ status: 'ready', problem: { message: 'Raté.' } })), { text: 'À régler', tone: 'critical' });
-  assert.equal(statusLine(app({ status: 'ready' }), true).text, 'Mise à jour faite');
+  assert.equal(statusLine(app({ status: 'ready' }), { quiet: true }).text, 'Mise à jour faite');
+  // Le même mot que le bouton, entre le clic et son effet.
+  assert.equal(statusLine(app({ status: 'working' }), { sent: 'open' }).text, 'Ouverture');
+  assert.equal(statusLine(working('download'), { sent: 'cancel' }).text, 'Annulation');
 });
 
 test('sur une carte : la taille avant, la version après, l’état quand il compte', () => {
@@ -85,7 +90,19 @@ test('la ligne sous le bouton', () => {
   assert.equal(plain(hint(app({ status: 'ready', installed, latest, updatable: true }))), 'Version 1.5.0, 90 Mo à télécharger');
   assert.match(hint(app({ status: 'running', installed, latest, updatable: true }), { settings: { autoUpdate: true } }), /s’installera quand/);
   assert.match(hint(app({ status: 'running', installed, latest, updatable: true }), { settings: { autoUpdate: false } }), /^Arrête-la/);
+  assert.match(hint(app({ status: 'running', installed, latest, updatable: true }, { kind: 'docker' }), { settings: { autoUpdate: true } }), /^Arrête-la/);
   assert.equal(hint(app({ status: 'ready', installed: { ...installed, version: '1.5.0' } }), { quietFrom: 'v1.4.0' }), 'Mise à jour toute seule, de la 1.4.0 à la 1.5.0.');
+});
+
+test('un serveur Docker n’affiche jamais la taille de son compose.yaml', () => {
+  const server = { kind: 'docker', url: 'http://localhost:3000' } as const;
+  const small = { ...latest, bytes: 3000 };
+  assert.equal(cardNote(app({ latest: small }, server)).text, '');
+  assert.equal(hint(app({ latest: small }, server)), 'Tourne sur cet ordinateur, avec Docker.');
+  assert.equal(hint(app({ status: 'ready', installed, latest: small, updatable: true }, server)), 'Version 1.5.0');
+  assert.match(hint(app({ status: 'working', progress: { phase: 'install', done: 0 } }, server)), /quelques minutes/);
+  assert.equal(diskSize(app({ status: 'ready', installed }, server)), undefined);
+  assert.equal(diskSize(app({ status: 'ready', installed })), installed.bytes);
 });
 
 test('désinstaller et retirer', () => {

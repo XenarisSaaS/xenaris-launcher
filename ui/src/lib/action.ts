@@ -28,8 +28,9 @@ export function mainButton({ info, state }: App, sent?: Gesture): Button {
   return state.updatable ? { label: 'Mettre à jour', gesture: 'update' } : { label: 'Ouvrir', gesture: 'open' };
 }
 
-/** Le petit bouton à côté : revenir en arrière. */
-export function sideButton({ state }: App): Required<Button> | undefined {
+/** Le petit bouton à côté : revenir en arrière. Une désinstallation ne s'arrête pas en route, et on n'annule pas deux fois. */
+export function sideButton({ state }: App, sent?: Gesture): Required<Button> | undefined {
+  if (sent === 'uninstall' || sent === 'cancel' || sent === 'stop') return undefined;
   if (state.status === 'working') return { label: 'Annuler', gesture: 'cancel' };
   if (state.status === 'running') return { label: 'Arrêter', gesture: 'stop' };
 }
@@ -46,8 +47,16 @@ export function inkOf({ info, state }: App): number {
 
 export type Tone = 'good' | 'ink' | 'critical';
 
+interface StatusContext {
+  /** Mise à jour faite toute seule, pas encore vue */
+  quiet?: boolean;
+  sent?: Gesture;
+}
+
 /** Où en est l'application, en deux ou trois mots. La pastille double le texte, elle ne le remplace jamais. */
-export function statusLine({ info, state }: App, quiet = false): { text: string; tone?: Tone } {
+export function statusLine({ info, state }: App, { quiet, sent }: StatusContext = {}): { text: string; tone?: Tone } {
+  const waiting = sent && SENT[sent];
+  if (waiting) return { text: waiting };
   if (state.status === 'working') {
     const done = progressOf(state);
     const phase = state.progress ? PHASE[state.progress.phase] : 'Préparation';
@@ -62,13 +71,18 @@ export function statusLine({ info, state }: App, quiet = false): { text: string;
   return { text: quiet ? 'Mise à jour faite' : 'Installée' };
 }
 
+/** Le poids d'un serveur Docker est dans ses images, que le launcher ne mesure pas : celui de son compose.yaml (quelques Ko) tromperait. */
+export const downloadSize = ({ info, state }: App) => (info.kind === 'release' ? state.latest?.bytes : undefined);
+export const diskSize = ({ info, state }: App) => (info.kind === 'release' ? state.installed?.bytes : undefined);
+
 /** Sur une carte, à côté du bouton : ce que le bouton ne dit pas déjà. */
-export function cardNote(app: App, quiet = false): ReturnType<typeof statusLine> {
+export function cardNote(app: App, context: StatusContext = {}): ReturnType<typeof statusLine> {
   const { status, installed, latest, updatable, problem, progress } = app.state;
+  const bytes = downloadSize(app);
   if (status === 'working') return { text: progress?.phase === 'download' ? amount(progress.done, progress.total) : '' };
-  const line = statusLine(app, quiet);
-  if (problem || quiet || app.info.kind === 'web' || (status !== 'absent' && status !== 'ready')) return line;
-  if (status === 'absent') return { text: latest?.bytes ? size(latest.bytes) : '' };
+  const line = statusLine(app, context);
+  if (problem || context.quiet || app.info.kind === 'web' || (status !== 'absent' && status !== 'ready')) return line;
+  if (status === 'absent') return { text: bytes ? size(bytes) : '' };
   const shown = updatable ? latest : installed;
   return { text: shown ? `Version ${version(shown.version)}` : '' };
 }
@@ -83,12 +97,14 @@ interface HintContext {
 }
 
 /** La ligne sous le bouton : ce qui va se passer, ou ce qui se passe. */
-export function hint({ info, state }: App, { speed: pace, settings, quietFrom, offline }: HintContext = {}): string {
+export function hint(app: App, { speed: pace, settings, quietFrom, offline }: HintContext = {}): string {
+  const { info, state } = app;
   const { status, progress, latest, installed, updatable } = state;
+  const bytes = downloadSize(app);
   const next = latest && version(latest.version);
   if (status === 'working') {
     if (progress?.phase === 'verify') return 'On vérifie que c’est bien le fichier publié.';
-    if (progress?.phase === 'install') return 'Presque prêt.';
+    if (progress?.phase === 'install') return info.kind === 'docker' ? 'Docker prépare les conteneurs. La première fois, compte quelques minutes.' : 'Presque prêt.';
     if (!progress || !pace) return '';
     return progress.total ? `${speed(pace)}, ${remaining((progress.total - progress.done) / pace)}` : speed(pace);
   }
@@ -98,12 +114,13 @@ export function hint({ info, state }: App, { speed: pace, settings, quietFrom, o
   if (status === 'absent') {
     if (!online) return 'Tu es hors ligne : il faut Internet pour installer.';
     if (info.kind === 'docker') return 'Tourne sur cet ordinateur, avec Docker.';
-    return latest?.bytes ? `${size(latest.bytes)} à télécharger` : '';
+    return bytes ? `${size(bytes)} à télécharger` : '';
   }
   if (updatable && next) {
-    if (status === 'running') return settings?.autoUpdate ? `La ${next} s’installera quand tu l’auras fermée.` : `Arrête-la pour installer la ${next}.`;
+    // Un serveur reste allumé : personne ne le « ferme », il faut le lui dire.
+    if (status === 'running') return settings?.autoUpdate && info.kind !== 'docker' ? `La ${next} s’installera quand tu l’auras fermée.` : `Arrête-la pour installer la ${next}.`;
     if (!online) return `La ${next} attend le retour d’Internet.`;
-    return latest.bytes ? `Version ${next}, ${size(latest.bytes)} à télécharger` : `Version ${next}`;
+    return bytes ? `Version ${next}, ${size(bytes)} à télécharger` : `Version ${next}`;
   }
   if (quietFrom && installed) return `Mise à jour toute seule, de la ${version(quietFrom)} à la ${version(installed.version)}.`;
   if (info.kind === 'docker' && info.url) return status === 'running' ? `Allumé : ${host(info.url)}` : `S’ouvre dans ton navigateur : ${host(info.url)}`;

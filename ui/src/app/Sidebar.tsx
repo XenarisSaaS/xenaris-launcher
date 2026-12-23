@@ -87,7 +87,8 @@ function NavLink({ to, active, icon, children }: { to: string; active: boolean; 
 
 function AppLink({ app, active }: { app: App; active: boolean }) {
   const quiet = useLaunched((s) => quietFrom(s.library, app) !== undefined);
-  const { text, tone } = statusLine(app, quiet);
+  const sent = useLaunched((s) => s.library.sent[app.info.id]);
+  const { text, tone } = statusLine(app, { quiet, sent });
   return (
     <a href={link.app(app.info.id)} aria-current={active ? 'page' : undefined} className={`${itemClass(active)} gap-3 py-1.5`}>
       <AppIcon app={app} />

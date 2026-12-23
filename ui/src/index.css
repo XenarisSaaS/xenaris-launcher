@@ -130,6 +130,13 @@
     letter-spacing: -0.036em;
     font-weight: 700;
   }
+  /* Nom très long (celui d'un dépôt) : plus petit, il reste dans la zone que l'affiche laisse libre. */
+  .title-hero-long {
+    font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.75rem);
+    line-height: 1.08;
+    letter-spacing: -0.026em;
+    font-weight: 700;
+  }
   .title-xl {
     font-size: clamp(2rem, 4vw, 2.75rem);
     line-height: 1.05;
@@ -181,9 +188,23 @@
     stroke-opacity: 0.38;
     vector-effect: non-scaling-stroke;
   }
+  /*
+   * Un cache glisse vers la droite, le dessin glisse d'autant vers la gauche : lui ne bouge pas, on le découvre.
+   * Deux translations du même pas, composées par la carte graphique : le motif n'est jamais repeint.
+   */
   .poster-ink {
-    clip-path: inset(0 calc(100% - var(--done, 0%)) 0 0);
-    transition: clip-path 420ms var(--ease-apple);
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    transform: translateX(calc(var(--done) - 100%));
+  }
+  .poster-ink svg {
+    transform: translateX(calc(100% - var(--done)));
+  }
+  .poster-ink,
+  .poster-ink svg {
+    transition: transform 420ms var(--ease-apple);
+    will-change: transform;
   }
   .poster-ink path {
     fill: currentColor;

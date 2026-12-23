@@ -6,7 +6,7 @@ import './index.css';
 import { connect } from './pont.ts';
 
 const launcher = createLauncher(await connect());
-void launcher.start();
+launcher.start();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

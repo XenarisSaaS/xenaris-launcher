@@ -46,9 +46,15 @@ export function createLauncher(bridge: Bridge) {
     set({ library });
   };
 
+  let listening = false;
   const load = async () => {
-    tell({ type: 'asked-list' });
     try {
+      // Écouter d'abord : un changement survenu pendant la lecture de la liste n'est pas perdu.
+      if (!listening) {
+        await bridge.listen({ state: (next) => tell({ type: 'state', state: next, at: performance.now() }), apps: () => void load() });
+        listening = true;
+      }
+      tell({ type: 'asked-list' });
       const apps = await bridge.call('list');
       tell({ type: 'listed', apps });
       set({ broken: undefined });
@@ -81,11 +87,10 @@ export function createLauncher(bridge: Bridge) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    start: async () => {
-      await bridge.listen({ state: (next) => tell({ type: 'state', state: next, at: performance.now() }), apps: () => void load() });
-      // Les réglages ne bloquent pas la bibliothèque : leur page dit elle-même s'ils manquent.
-      void change(bridge.call('settings')).catch(() => {});
-      await load();
+    start: () => {
+      void load();
+      // Ils ne bloquent pas la bibliothèque. En cas d'échec, leur page redemande et dit ce qui ne va pas.
+      change(bridge.call('settings')).catch(() => {});
     },
     load,
     run: (gesture: Gesture, id: string) => void run(gesture, id),
