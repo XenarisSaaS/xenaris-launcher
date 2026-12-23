@@ -25,7 +25,12 @@ const tauri: Bridge = {
     }
   },
   listen: async ({ state, apps }) => {
-    await Promise.all([listen<AppState>(APP_STATE, (event) => state(event.payload)), listen(APPS, apps)]);
+    try {
+      await Promise.all([listen<AppState>(APP_STATE, (event) => state(event.payload)), listen(APPS, apps)]);
+    } catch (reason) {
+      // Refus de Tauri, pas d'une commande du contrat : son texte est technique.
+      throw readable({ reason });
+    }
   },
 };
 
