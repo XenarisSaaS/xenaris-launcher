@@ -4,6 +4,7 @@ Un seul endroit pour installer, ouvrir et garder à jour les applications de Xen
 
 - Une application s'installe d'un clic et se met à jour toute seule : dès que tu la fermes, ou sans l'éteindre si c'est un serveur Docker.
 - Une version qui ne démarre pas est retirée, la précédente revient, et le launcher dit pourquoi.
+- Le launcher se met à jour lui aussi, sans se fermer sous tes yeux : la nouvelle version sert à la prochaine ouverture.
 - Rien n'est lancé sans que son empreinte soit celle annoncée par GitHub.
 
 ## Installer
@@ -47,11 +48,12 @@ L'interface est dans `ui/` (React), le reste dans `src-tauri/` (Rust). `ui/src/c
 ```bash
 git tag v1.0.0 && git push origin v1.0.0
 ```
-GitHub fabrique les paquets, les installe, les ouvre, puis les publie d'un coup. Le numéro vient du tag. La publication passe par l'environnement
+GitHub fabrique les paquets, les installe, les ouvre, puis les publie d'un coup. Le numéro vient du tag. Les launchers déjà installés prennent cette version tout seuls ; si le dépôt est privé, il leur faut un jeton GitHub dans les réglages. La publication passe par l'environnement
 `publication` du dépôt : c'est là qu'on peut demander une validation.
 
 ## Limites
-- **Le launcher ne se met pas encore à jour lui-même** : il lui manque une clé de signature et l'adresse de ses versions (`tauri.conf.json`).
+- **Installé par `.deb` ou `.rpm`, le launcher ne se met pas à jour lui-même** : prends l'`.AppImage` si tu veux ne plus y penser.
+- Une nouvelle version du launcher n'a pas de retour arrière. La CI l'installe et l'ouvre avant de la publier.
 - **Windows n'a été essayé que sous Wine**, sans la fenêtre. Pas de macOS.
 - Une application portable (`.zip`) qui range ses données à côté de son programme les perd à chaque mise à jour.
 - Sous Windows, après un retour à la version d'avant, le raccourci du menu Démarrer peut ne plus marcher. Ouvre l'application depuis le launcher.

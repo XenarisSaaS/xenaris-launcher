@@ -164,7 +164,9 @@ fn ouvrir(
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let docker = Docker { programme: donnees.with_file_name("docker") };
-    let (essai, reponse) = (Duration::from_millis(400), Duration::from_secs(3));
+    // De vrais conteneurs mettent plus de temps qu'un script à répondre.
+    let reponse = Duration::from_secs(if std::env::var_os("COMPOSE_ESSAI").is_some() { 120 } else { 3 });
+    let essai = Duration::from_millis(400);
     Moteur::ouvrir(donnees.to_owned(), Dehors { api: api.parse().unwrap(), coffre, docker, navigateur, prevenir, essai, reponse }).unwrap()
 }
 
@@ -689,4 +691,51 @@ fn vraie_appimage() {
     block_on(moteur.arreter(APP)).unwrap();
     println!("arrêtée en {:?}", debut.elapsed());
     assert_eq!((etat(&moteur, APP).status, etat(&moteur, APP).problem), (Status::Ready, None));
+}
+
+const DEPOT: &str = "XenarisSaaS/XenSecure";
+
+#[test]
+fn launcher_suivant_recu_une_seule_fois() {
+    let monde = Monde::new();
+    let moteur = monde.moteur();
+    let suivant = |actuelle| block_on(moteur.launcher_suivant(DEPOT, &semver::Version::parse(actuelle).unwrap()));
+
+    monde.publier("v1.2.0", BONNE);
+    for pas_plus_vieille in ["1.2.0", "1.10.0"] {
+        assert_eq!(suivant(pas_plus_vieille), Ok(None));
+    }
+    let recu = suivant("1.1.9").unwrap().expect("1.2.0 est plus récente");
+    assert!(fs::read_to_string(&recu).unwrap().ends_with("# v1.2.0\n"));
+    assert_eq!(suivant("1.1.9"), Ok(None), "déjà donnée : pas de boucle");
+    assert!(!recu.exists(), "le fichier de la dernière fois est effacé");
+
+    monde.publier("nouvelle", BONNE);
+    assert_eq!(suivant("1.1.9"), Ok(None), "un tag sans numéro ne dit pas s’il est plus récent");
+
+    monde.publier("v1.3.0", BONNE);
+    monde.publie.lock().unwrap().envoye = Some(b"autre chose".to_vec());
+    assert!(suivant("1.1.9").is_err());
+    monde.publier("v1.3.0", BONNE);
+    assert!(suivant("1.1.9").unwrap().is_some(), "un fichier refusé ne compte pas pour un essai");
+}
+
+#[test]
+fn launcher_remplace_d_un_seul_coup() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dossier = tempfile::tempdir().unwrap();
+    let programme = crate::essais::script(dossier.path(), "Launcher.AppImage", "ancien");
+    let lien = dossier.path().join("lien");
+    symlink(&programme, &lien).unwrap();
+    let recu = dossier.path().join("recu");
+    fs::write(&recu, "nouveau").unwrap();
+
+    soi::remplacer(&recu, &lien).unwrap();
+    assert_eq!(fs::read_to_string(&programme).unwrap(), "nouveau");
+    assert_eq!(fs::metadata(&programme).unwrap().permissions().mode() & 0o777, 0o755);
+    assert!(lien.is_symlink());
+
+    assert!(soi::remplacer(&dossier.path().join("absent"), &programme).is_err());
+    assert_eq!(fs::read_to_string(&programme).unwrap(), "nouveau");
+    assert_eq!(fs::read_dir(dossier.path()).unwrap().count(), 2, "aucun reste");
 }

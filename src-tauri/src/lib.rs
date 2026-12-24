@@ -25,7 +25,7 @@ mod moteur;
 mod processus;
 mod systeme;
 
-use moteur::{Dehors, Evenement, Moteur};
+use moteur::{Dehors, Evenement, Moteur, soi};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,7 +33,6 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{NewWindowResponse, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_updater::UpdaterExt;
 
 /// Donné par le démarrage avec le PC : rester dans la zone de notification.
 const DISCRET: &str = "--discret";
@@ -83,20 +82,38 @@ fn zone_de_notification() -> bool {
     cfg!(not(target_os = "linux")) || question().is_ok_and(|reponse| reponse.status.success())
 }
 
-/// Le launcher se met à jour à l'ouverture, avant le reste. Jamais sans clé publique dans tauri.conf.json : rien ne pourrait être vérifié.
-async fn se_mettre_a_jour(app: &AppHandle, moteur: &Moteur) -> Option<()> {
-    app.config().plugins.0.get("updater")?["pubkey"].as_str().filter(|cle| !cle.is_empty())?;
-    if !moteur.mises_a_jour_seules() {
+/// Jamais sous les yeux de quelqu'un : une fenêtre ouverte garde sa version. Seul l'installateur Windows doit fermer le launcher pour
+/// travailler ; il le fait à l'ouverture, ou quand la fenêtre est cachée.
+async fn se_mettre_a_jour(app: &AppHandle, moteur: &Moteur, ouverture: bool) -> Option<()> {
+    let depot = soi::DEPOT.filter(|_| moteur.mises_a_jour_seules())?;
+    let cachee = || app.get_webview_window("principale").is_none_or(|f| !f.is_visible().unwrap_or(true));
+    let appimage = systeme::appimage();
+    // Installé par un paquet .deb ou .rpm : remplacer ses fichiers demanderait un mot de passe.
+    let possible = if cfg!(windows) { ouverture || cachee() } else { appimage.is_some() };
+    if !possible {
         return None;
     }
-    let version = app.updater().ok()?.check().await.ok()??;
-    let paquet = version.download(|_, _| {}, || {}).await.ok()?;
-    // Une installation a commencé entre-temps : ce sera pour la prochaine ouverture.
-    if !moteur.occupe() {
-        version.install(paquet).ok()?;
-        app.restart();
+    let recu = moteur.launcher_suivant(depot, &app.package_info().version).await.ok()??;
+    if cfg!(windows) {
+        let mut installateur = Command::new(recu);
+        installateur.args(["/S", "/UPDATE", "/R"]); // /R : il rouvre le launcher à la fin
+        if cachee() {
+            installateur.args(["/ARGS", DISCRET]);
+        }
+        installateur.spawn().ok()?;
+        app.exit(0);
+    } else {
+        soi::remplacer(&recu, &appimage?).ok()?;
+        if demarre_discret() && cachee() {
+            app.restart(); // avec les mêmes arguments : il reste caché
+        }
     }
     None
+}
+
+fn demarre_discret() -> bool {
+    // nosemgrep: rust.lang.security.args.args -- choisit seulement si la fenêtre se montre
+    std::env::args().any(|a| a == DISCRET)
 }
 
 fn creer_moteur(app: &AppHandle) -> Result<Arc<Moteur>, Box<dyn std::error::Error>> {
@@ -129,12 +146,11 @@ pub fn run() {
             unsafe { std::env::set_var(nom, "1") };
         }
     }
-    #[allow(deprecated)] // « ring » est le chiffrement qu'utilise déjà le module de mise à jour : un seul dans le programme
+    #[allow(deprecated)] // « ring » calcule déjà les empreintes : un seul chiffrement dans le programme
     let _ = rustls::crypto::ring::default_provider().install_default();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| montrer(app)))
         .plugin(tauri_plugin_autostart::Builder::new().arg(DISCRET).build())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commandes::list,
             commandes::refresh,
@@ -156,12 +172,15 @@ pub fn run() {
             let moteur = creer_moteur(&app)?;
             app.manage(moteur.clone());
             let icone = creer_icone(&app).is_ok(); // bureau sans zone de notification : la fenêtre suffit
-            // nosemgrep: rust.lang.security.args.args -- choisit seulement si la fenêtre se montre
-            let discret = std::env::args().any(|a| a == DISCRET) && icone && zone_de_notification();
+            let discret = demarre_discret() && icone && zone_de_notification();
             creer_fenetre(&app, !discret)?;
             tauri::async_runtime::spawn(async move {
-                se_mettre_a_jour(&app, &moteur).await;
-                moteur.boucle().await;
+                se_mettre_a_jour(&app, &moteur, true).await;
+                tauri::async_runtime::spawn(moteur.clone().boucle());
+                loop {
+                    tokio::time::sleep(moteur::PERIODE).await;
+                    se_mettre_a_jour(&app, &moteur, false).await;
+                }
             });
             Ok(())
         })

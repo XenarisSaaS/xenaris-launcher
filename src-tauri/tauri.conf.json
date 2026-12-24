@@ -50,12 +50,5 @@
         "installerIcon": "icons/icon.ico"
       }
     }
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "",
-      "requireSignedVersion": true,
-      "endpoints": []
-    }
   }
 }
