@@ -85,7 +85,7 @@ main() {
     read -r
     gh repo create "$DEPOT" --public --disable-wiki --description "Installe, ouvre et met à jour les applications de Xenaris" || arret "GitHub refuse de créer $DEPOT."
   fi
-  [[ $(git remote get-url origin) == "https://github.com/$DEPOT.git" ]] || arret "Le dossier $DOSSIER appartient à un autre dépôt : $(git remote get-url origin)."
+  [[ $(git config remote.origin.url) == "https://github.com/$DEPOT.git" ]] || arret "Le dossier $DOSSIER appartient à un autre dépôt : $(git config remote.origin.url)."
   # Le catalogue a pu changer depuis la page Administration.
   if git ls-remote --exit-code -q origin main >/dev/null 2>&1; then
     git fetch -q origin main && melanger origin/main theirs || arret "Le dépôt en ligne ne se mélange pas avec cette version."
