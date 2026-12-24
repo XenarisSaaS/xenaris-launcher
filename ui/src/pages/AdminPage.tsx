@@ -4,7 +4,7 @@ import { createAdmin, NEW_APP, type Admin } from '../app/admin.ts';
 import { adminOf, useLaunched, useLauncher } from '../app/launcher.ts';
 import { link } from '../app/route.ts';
 import { addressProblem } from '../lib/address.ts';
-import { edit, entriesOf, remove, systems, type Catalogue, type Entry, type Repo } from '../lib/catalogue.ts';
+import { edit, entriesOf, remove, siteOf, systems, type Catalogue, type Entry, type Repo } from '../lib/catalogue.ts';
 import { buttonClass, inputClass } from '../lib/classes.ts';
 import { version } from '../lib/format.ts';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
@@ -305,12 +305,14 @@ function EditForm({ entry, admin, onChange, onDone }: LineProps & { entry: Entry
     if (!form.current) return;
     const data = new FormData(form.current);
     const text = (name: string) => String(data.get(name) ?? '').trim();
-    const patch: Partial<Entry> = { name: text('name'), tagline: text('tagline'), description: text('description'), ...(entry.url !== undefined && { url: text('url') }) };
-    if (!patch.name) return setError('Donne-lui un nom.');
-    const problem = patch.url !== undefined && addressProblem(patch.url);
+    if (!text('name')) return setError('Donne-lui un nom.');
+    const problem = entry.url !== undefined && addressProblem(text('url'));
     if (problem) return setError(problem);
     void run(async () => {
-      onChange(await admin.write(`Modifie ${patch.name}`, (now) => edit(now, entry.id, patch)));
+      const wanted: Partial<Entry> = { name: text('name'), tagline: text('tagline'), description: text('description'), ...(entry.url !== undefined && { url: siteOf(text('url')).href }) };
+      // Seulement ce qui a changé ici : le reste a pu l'être ailleurs entre-temps.
+      const patch = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => value !== entry[key]));
+      if (Object.keys(patch).length > 0) onChange(await admin.write(`Modifie ${wanted.name}`, (now) => edit(now, entry.id, patch)));
       onDone();
     });
   };

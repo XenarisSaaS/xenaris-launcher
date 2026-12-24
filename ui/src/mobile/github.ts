@@ -112,24 +112,29 @@ export function createGithub(natif: Natif) {
 
   /** Change à chaque nouveau jeton : une demande refusée avec l'ancien n'a qu'à repartir. */
   let age = 0;
-  let renewing: Promise<boolean> | undefined;
-  /** Le jeton d'une connexion par code ne vit que huit heures. Vrai s'il y en a un nouveau. */
+  let renewing: Promise<void> | undefined;
+  /** Le jeton d'une connexion par code ne vit que huit heures. GitHub injoignable : rien n'est décidé, la demande échoue comme hors ligne. */
   const renew = () =>
-    (renewing ??= natif
-      .connexion({ chemin: 'login/oauth/access_token', champs: { client_id: client, grant_type: 'refresh_token' } })
-      .then(
-        ({ error }) => !error && Boolean(++age),
-        () => false,
-      )
-      .finally(() => (renewing = undefined)));
+    (renewing ??= (async () => {
+      const champs = { client_id: client, grant_type: 'refresh_token' };
+      const { error } = await natif.connexion({ chemin: 'login/oauth/access_token', champs }).catch((reason: unknown) => {
+        if (reason instanceof Panne && reason.code === 'coffre') return { error: 'rien pour renouveler' };
+        throw reason;
+      });
+      if (error?.startsWith('code ')) throw badAnswer(error);
+      if (!error) age++;
+    })().finally(() => (renewing = undefined)));
 
-  /** Une demande, refaite une fois si le jeton vient d'être renouvelé. */
+  /** Une demande, refaite avec le jeton renouvelé ; s'il n'y en a pas, sans jeton. */
   const send = async <T extends Reponse>(ask: () => Promise<T>): Promise<T> => {
-    const before = age;
     try {
-      const answer = await ask();
-      const again = answer.status === 401 && natif.connecte() && (age !== before || (client !== '' && (await renew())));
-      return again ? await ask() : answer;
+      for (let again = false; ; again = true) {
+        const before = age;
+        const answer = await ask();
+        if (answer.status !== 401 || !natif.connecte()) return answer;
+        if (age === before && !again && client !== '') await renew();
+        if (age === before) await natif.taire({});
+      }
     } catch (reason) {
       throw networkError(reason);
     }
@@ -141,6 +146,8 @@ export function createGithub(natif: Natif) {
     send,
     refusal,
     setClient: (id: string) => void (client = id),
+    /** Un autre jeton vient d'être rangé */
+    renewed: () => void age++,
     /** Ce qu'on savait à la dernière recherche */
     known: (repo: string): Release | undefined => known[repo]?.release,
 

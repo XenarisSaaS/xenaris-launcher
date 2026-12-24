@@ -15,8 +15,8 @@ test('le catalogue embarqué est lu en entier', () => {
 test('catalogue lu avec prudence', () => {
   const lines = [line('a', 'a/a'), line('a', 'pirate/a'), line('../b', 'a/b'), null, line('d', 'a/../d'), line('c', 'a/c', { hidden: true, nouveau: 'champ d’une version suivante' }), line('e', 'a/..'), { id: 'f' }];
   assert.deepEqual(entries(lines).map(({ info, hidden }) => [info.id, info.repo, hidden]), [['a', 'a/a', false], ['c', 'a/c', true]]);
-  assert.deepEqual(parseCatalogue('{}'), { connexion: '', apps: [] });
-  for (const bad of ['', '[', 'null', '{"apps":{}}', '{"connexion":3}']) assert.throws(() => parseCatalogue(bad), Error, bad);
+  assert.deepEqual(parseCatalogue('{"apps":[]}'), { connexion: '', apps: [] });
+  for (const bad of ['', '[', '{}', '[]', 'null', '{"apps":{}}', '{"connexion":3}']) assert.throws(() => parseCatalogue(bad), Error, bad);
 });
 
 test('ajouts relus avec prudence', () => {

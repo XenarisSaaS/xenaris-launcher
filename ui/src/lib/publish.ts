@@ -99,11 +99,11 @@ function flutter(folder: string, paths: readonly string[], name: string, branch:
     text += `  android:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      CLE: \${{ secrets.ANDROID_CLE_BASE64 }}
-      MOT_DE_PASSE: \${{ secrets.ANDROID_CLE_MOT_DE_PASSE }}
     steps:
+      # La clé n'est donnée qu'aux deux étapes qui s'en servent : ni Gradle ni les dépendances du projet ne la voient.
       - name: Clé de signature
+        env:
+          CLE: \${{ secrets.ANDROID_CLE_BASE64 }}
         run: |
           [ -n "$CLE" ] || { echo '::error::Il manque la clé de signature Android. Une fois pour toutes, depuis le dossier du launcher : bash android/cle.sh '"$GITHUB_REPOSITORY"; exit 1; }
       ${CHECKOUT}
@@ -115,6 +115,9 @@ function flutter(folder: string, paths: readonly string[], name: string, branch:
           flutter build apk --release --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
       # Toujours la même clé : sans elle, Android refuserait d'installer une version par-dessus la précédente.
       - name: Signature
+        env:
+          CLE: \${{ secrets.ANDROID_CLE_BASE64 }}
+          MOT_DE_PASSE: \${{ secrets.ANDROID_CLE_MOT_DE_PASSE }}
         run: |
           base64 -d <<< "$CLE" > "$RUNNER_TEMP/cle.p12"
           outils=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)

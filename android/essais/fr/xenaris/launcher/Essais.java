@@ -98,22 +98,20 @@ final class Essais {
     // ---------------------------------------------------------------- Les règles
 
     private static void regles() {
-        // Les mêmes cas que « administration_bornee » dans github.rs.
+        // Les mêmes cas que « administration_bornee » dans github.rs. Après la barre : un champ du corps de la demande.
         for (String cas : List.of(
                 "GET repos/a/b",
-                "GET repos/a/b.c/contents/catalogue.json",
+                "GET repos/a/launcher/contents/catalogue.json",
+                "GET repos/a/b/contents/.github/workflows/xenaris.yml?ref=xenaris/publication",
                 "GET repos/a/b/git/trees/main?recursive=1",
                 "GET repos/a/b/git/ref/heads/main",
-                "GET repos/a/b/pulls?head=a:xenaris",
-                "PUT repos/a/b/contents/.github/workflows/publier.yml",
-                "POST repos/a/b/git/refs",
-                "POST repos/a/b/pulls",
-                // Ce que demande la page Administration.
-                "GET repos/a/b/git/ref/heads/xenaris/publication",
-                "GET repos/a/b/contents/.github/workflows/publier.yml?ref=xenaris/publication",
-                "GET repos/a/b/pulls?state=open&head=a:xenaris/publication")) {
-            String[] c = cas.split(" ", 2);
-            vrai(Regles.permis(c[0], c[1], ""), cas);
+                "GET repos/a/b/pulls?state=open&head=a:xenaris/publication",
+                "PUT repos/a/launcher/contents/catalogue.json",
+                "PUT repos/a/b/contents/.github/workflows/xenaris.yml | branch=xenaris/publication",
+                "POST repos/a/b/git/refs | ref=refs/heads/xenaris/publication",
+                "POST repos/a/b/pulls | head=xenaris/publication",
+                "POST graphql | query=query { viewer { login } }")) {
+            vrai(permis(cas), cas);
         }
         for (String cas : List.of(
                 "DELETE repos/a/b",
@@ -121,6 +119,14 @@ final class Essais {
                 "PUT repos/a/b/collaborators/x",
                 "PUT repos/a/b/pulls/1/merge",
                 "PUT repos/a/b/contents",
+                "PUT repos/a/b/contents/catalogue.json",
+                "PUT repos/a/launcher/contents/catalogue.json | branch=autre",
+                "PUT repos/a/launcher/contents/src-tauri/src/lib.rs",
+                "PUT repos/a/b/contents/.github/workflows/xenaris.yml",
+                "PUT repos/a/b/contents/.github/workflows/ci.yml | branch=xenaris/publication",
+                "POST repos/a/launcher/git/refs | ref=refs/tags/v99.0.0",
+                "POST repos/a/b/git/refs | ref=refs/heads/main",
+                "POST repos/a/b/pulls | head=pirate:main",
                 "POST repos/a/b/hooks",
                 "GET repos/a/b/actions/secrets",
                 "GET repos/a/../../user",
@@ -135,15 +141,13 @@ final class Essais {
                 "GET /repos/a/b",
                 "GET graphql",
                 "POST graphql",
+                "POST graphql | query=mutation { deleteRef }",
+                "POST graphql | query=query { a } mutation { b }",
+                "POST graphql | query=  { viewer { login } }",
                 "GET repos/a/b c",
                 "GET repos/a/b\nX: y",
                 "GET ")) {
-            String[] c = cas.split(" ", 2);
-            vrai(!Regles.permis(c[0], c[1], ""), cas);
-        }
-        vrai(Regles.permis("POST", "graphql", "  query { viewer { login } }"), "question");
-        for (String texte : List.of("mutation { deleteRef }", "query { a } mutation { b }", "  { viewer { login } }")) {
-            vrai(!Regles.permis("POST", "graphql", texte), texte);
+            vrai(!permis(cas), cas);
         }
 
         for (String chemin : List.of("user", "repos/a/b", "repos/a/b/releases/latest", "repos/a/b/contents/catalogue.json")) {
@@ -254,21 +258,38 @@ final class Essais {
         }
     }
 
+    private static boolean permis(String cas) {
+        String[] demande = cas.split(" \\| ", 2);
+        String[] route = demande[0].split(" ", 2);
+        String[] champ = demande.length == 2 ? demande[1].split("=", 2) : new String[] {"message", "essai"};
+        return Regles.permis(route[0], route[1], Map.of(champ[0], champ[1]), "a/launcher");
+    }
+
     private static void administrer() throws Exception {
         try (Serveur s = Serveur.ouvrir((e, corps) -> texte(e, e.getRequestMethod().equals("PUT") ? 409 : 200, "{}"))) {
             Memoire coffre = new Memoire();
             coffre.jeton = JETON;
             Reseau reseau = reseau(s, coffre);
-            egal(409, reseau.administrer("PUT", "repos/a/b/contents/x.json", "{\"message\":\"é\"}", "").code());
-            egal(200, reseau.administrer("GET", "repos/a/b/git/trees/main?recursive=1", null, "").code());
-            egal(200, reseau.administrer("POST", "graphql", "{\"query\":\"query { a }\"}", "query { a }").code());
-            panne("interdit", () -> reseau.administrer("DELETE", "repos/a/b", null, ""));
-            panne("interdit", () -> reseau.administrer("POST", "graphql", "{}", "mutation { a }"));
-            egal("PUT /repos/a/b/contents/x.json | Bearer " + JETON + " | null | {\"message\":\"é\"}", s.recues.get(0));
+            egal(409, reseau.administrer("PUT", "repos/a/b/contents/catalogue.json", "{\"message\":\"é\"}", Map.of(), "a/b").code());
+            egal(200, reseau.administrer("GET", "repos/a/b/git/trees/main?recursive=1", null, Map.of(), "a/b").code());
+            egal(200, reseau.administrer("POST", "graphql", "{\"query\":\"query { a }\"}", Map.of("query", "query { a }"), "a/b").code());
+            panne("interdit", () -> reseau.administrer("DELETE", "repos/a/b", null, Map.of(), "a/b"));
+            panne("interdit", () -> reseau.administrer("POST", "graphql", "{}", Map.of("query", "mutation { a }"), "a/b"));
+            egal("PUT /repos/a/b/contents/catalogue.json | Bearer " + JETON + " | null | {\"message\":\"é\"}", s.recues.get(0));
             egal(3, s.recues.size());
         }
         try (Serveur s = Serveur.ouvrir((e, corps) -> texte(e, 401, "{}"))) {
-            egal(401, reseau(s, new Memoire()).administrer("POST", "repos/a/b/pulls", "{}", "").code());
+            egal(401, reseau(s, new Memoire()).administrer("POST", "repos/a/b/pulls", "{}", Map.of("head", "xenaris/publication"), "a/b").code());
+            Memoire refuse = new Memoire();
+            refuse.jeton = JETON;
+            Reseau reseau = reseau(s, refuse);
+            reseau.lire("user", "");
+            vrai(reseau.connecte() && s.recues.get(1).contains("Bearer"), "essayé");
+            reseau.taire();
+            reseau.lire("user", "");
+            vrai(!reseau.connecte() && !s.recues.get(2).contains("Bearer"), "un jeton refusé ne part plus");
+            reseau.garderJeton(JETON);
+            vrai(reseau.connecte(), "recollé, il est essayé de nouveau");
         }
     }
 
@@ -310,6 +331,17 @@ final class Essais {
             panne("coffre", () -> reseau.connexion("login/oauth/access_token", renouveler));
             reseau.garderJeton("");
             egal("", coffre.jeton);
+        }
+        // Déconnecté pendant que GitHub répondait : le jeton en retard ne revient pas.
+        Memoire quitte = new Memoire();
+        quitte.ranger(JETON, SUITE);
+        try (Serveur s = Serveur.ouvrir((e, corps) -> {
+            quitte.ranger("", "");
+            texte(e, 200, "access_token=" + JETON.replace('a', 'c') + "&refresh_token=" + SUITE);
+        })) {
+            Reseau reseau = new Reseau(URI.create("http://127.0.0.1:1/"), s.adresse(), "essai", quitte);
+            egal(Map.of("error", "remplacée"), reseau.connexion("login/oauth/access_token", Map.of("client_id", "Iv1", "grant_type", "refresh_token")));
+            egal("", quitte.jeton);
         }
         try (Serveur s = Serveur.ouvrir((e, corps) -> texte(e, 503, "panne"))) {
             egal(Map.of("error", "code 503"), reseau(s, new Memoire()).connexion("login/device/code", Map.of()));

@@ -41,6 +41,8 @@ function phone(options: { android?: number; catalogue?: object | null; token?: s
     answer: 'fait' as Issue,
     token: options.token ?? '',
     goodTokens: new Set(['bon']),
+    /** Le jeton que GitHub refuse : il ne part plus */
+    muted: '',
     refresh: '',
     catalogue: options.catalogue === undefined ? embedded : options.catalogue,
     codeReplies: [] as Record<string, string>[],
@@ -54,9 +56,10 @@ function phone(options: { android?: number; catalogue?: object | null; token?: s
   const network = () => {
     if (!p.online) throw new Panne('reseau', 'UnknownHostException');
   };
+  const sent = () => p.token !== '' && p.token !== p.muted;
   const api = (chemin: string, etag?: string): Reponse => {
-    if (p.token && !p.goodTokens.has(p.token)) return reply(401);
-    if (chemin === 'user') return p.token ? reply(200, { login: 'gabin' }) : reply(401);
+    if (sent() && !p.goodTokens.has(p.token)) return reply(401);
+    if (chemin === 'user') return sent() ? reply(200, { login: 'gabin' }) : reply(401);
     const repo = /^repos\/([^/]+\/[^/]+)/.exec(chemin)![1]!;
     if (chemin.endsWith('/contents/catalogue.json')) {
       if (!p.catalogue) return reply(404);
@@ -77,7 +80,7 @@ function phone(options: { android?: number; catalogue?: object | null; token?: s
     version: '1.0.0',
     abis: ['arm64-v8a', 'armeabi-v7a'],
     ecouter: (signaler) => void (notify = signaler),
-    connecte: () => p.token !== '',
+    connecte: sent,
     connexionLimitee: () => p.metered,
     lire: async ({ chemin, etag }) => {
       await tick();
@@ -105,7 +108,9 @@ function phone(options: { android?: number; catalogue?: object | null; token?: s
     garderJeton: async ({ jeton }) => {
       if (jeton.includes(' ')) throw new Panne('jeton');
       p.token = jeton;
+      p.muted = '';
     },
+    taire: async () => void (p.muted = p.token),
     telecharger: async ({ depot, fichier, octets, empreinte }, avance, signal) => {
       calls.push(`télécharger ${depot}`);
       assert.equal(empreinte, 'ab'.repeat(32));
@@ -518,11 +523,19 @@ test('le jeton d’un code se renouvelle tout seul, une fois pour tout le monde'
   p.set({ token: 'périmé', refresh: 'suite' });
   assert.deepEqual(await Promise.all([1, 2].map(() => l.call('github', { method: 'GET', path: 'repos/a/b' }))), [{ status: 200, body: null }, { status: 200, body: null }]);
   assert.equal(p.calls.filter((c) => c.endsWith('refresh_token')).length, 1);
+  // GitHub en panne pendant le renouvellement : toujours connecté.
+  p.set({ token: 'périmé' });
+  const quick = p.natif.connexion;
+  p.natif.connexion = async () => ({ error: 'code 503' });
+  await assert.rejects(l.call('github', { method: 'GET', path: 'repos/a/b' }), /GitHub a répondu de travers/);
+  assert.ok((await l.call('settings')).account && p.natif.connecte());
+  p.natif.connexion = quick;
   // Plus rien pour le renouveler : déconnecté, et dit.
   p.set({ token: 'périmé', refresh: '' });
   await assert.rejects(l.call('github', { method: 'GET', path: 'repos/a/b' }), /GitHub t’a déconnecté/);
-  await assert.rejects(l.call('refresh'), /GitHub t’a déconnecté/);
+  await l.call('refresh');
   assert.equal((await l.call('settings')).account, undefined);
+  assert.equal((await l.call('list')).find(({ info }) => info.id === 'xensecure')!.state.latest?.version, '1.0.0', 'ce qui est public reste lisible');
 });
 
 test('administration : la réponse de GitHub telle quelle, et rien hors des limites', async () => {

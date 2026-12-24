@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -84,7 +85,7 @@ final class Pont {
 
     @JavascriptInterface
     public boolean connecte() {
-        return !coffre.jeton().isEmpty();
+        return reseau.connecte();
     }
 
     /** Données mobiles, le plus souvent : rien de lourd n'y part sans qu'on le demande. */
@@ -128,12 +129,22 @@ final class Pont {
             case "administrer" -> {
                 // Relu puis réécrit : ce qui part est exactement ce qui a été vérifié.
                 JSONObject corps = d.optJSONObject("corps");
-                String question = corps == null ? "" : corps.optString("query");
-                dire(numero, reponse(reseau.administrer(d.getString("methode"), d.getString("chemin"), corps == null ? null : corps.toString(), question)));
+                Map<String, String> champs = new HashMap<>();
+                for (String nomDuChamp : List.of("query", "branch", "ref", "head")) {
+                    if (corps != null && corps.has(nomDuChamp)) {
+                        champs.put(nomDuChamp, corps.getString(nomDuChamp));
+                    }
+                }
+                String envoi = corps == null ? null : corps.toString();
+                dire(numero, reponse(reseau.administrer(d.getString("methode"), d.getString("chemin"), envoi, champs, ecran.getString(R.string.depot))));
             }
             case "connexion" -> dire(numero, new JSONObject(reseau.connexion(d.getString("chemin"), textes(d.getJSONObject("champs")))));
             case "garderJeton" -> {
                 reseau.garderJeton(d.getString("jeton"));
+                dire(numero, null);
+            }
+            case "taire" -> {
+                reseau.taire();
                 dire(numero, null);
             }
             case "telecharger" -> telecharger(numero, d);

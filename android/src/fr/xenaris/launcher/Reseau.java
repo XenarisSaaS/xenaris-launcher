@@ -73,6 +73,8 @@ final class Reseau {
     private final URI site;
     private final String agent;
     private final Coffre coffre;
+    /** Le jeton dont GitHub ne veut plus. Il ne part plus : ce qui est public reste lisible. */
+    private volatile String refuse = "";
 
     Reseau(URI api, URI site, String agent, Coffre coffre) {
         this.api = api;
@@ -91,8 +93,8 @@ final class Reseau {
     }
 
     /** Une demande de la page Administration, faite avec le compte connecté. `corps` : du JSON, ou null. */
-    Reponse administrer(String methode, String chemin, String corps, String question) throws IOException {
-        if (!Regles.permis(methode, chemin, question)) {
+    Reponse administrer(String methode, String chemin, String corps, Map<String, String> champs, String catalogue) throws IOException {
+        if (!Regles.permis(methode, chemin, champs, catalogue)) {
             throw new Panne("interdit", "demande refusée par le launcher : " + methode + " " + chemin);
         }
         if (methode.equals("GET")) {
@@ -111,7 +113,7 @@ final class Reseau {
         entetes.put("Accept", format);
         if (origine(adresse).equals(origine(api))) {
             entetes.put("X-GitHub-Api-Version", "2022-11-28");
-            if (!coffre.jeton().isEmpty()) {
+            if (connecte()) {
                 entetes.put("Authorization", "Bearer " + coffre.jeton());
             }
             if (!etag.isEmpty()) {
@@ -217,6 +219,7 @@ final class Reseau {
         if (!echange && !chemin.equals("login/device/code")) {
             throw new Panne("interdit", chemin);
         }
+        String avant = coffre.jeton();
         Map<String, String> envoyes = new LinkedHashMap<>(champs);
         if ("refresh_token".equals(champs.get("grant_type"))) {
             if (coffre.suite().isEmpty()) {
@@ -236,10 +239,25 @@ final class Reseau {
             if (!Regles.jeton(recus.getOrDefault("access_token", ""))) {
                 return Map.of("error", "réponse sans jeton");
             }
-            coffre.ranger(recus.get("access_token"), recus.getOrDefault("refresh_token", ""));
+            synchronized (coffre) {
+                if (!coffre.jeton().equals(avant)) {
+                    return Map.of("error", "remplacée"); // déconnecté, ou un autre jeton collé, pendant que GitHub répondait
+                }
+                coffre.ranger(recus.get("access_token"), recus.getOrDefault("refresh_token", ""));
+            }
         }
         recus.keySet().retainAll(VISIBLES);
         return recus;
+    }
+
+    boolean connecte() {
+        String jeton = coffre.jeton();
+        return !jeton.isEmpty() && !jeton.equals(refuse);
+    }
+
+    /** GitHub ne veut plus de ce jeton, et rien ne le renouvelle. */
+    void taire() {
+        refuse = coffre.jeton();
     }
 
     /** Un jeton collé. Vide : déconnecte. */
@@ -247,6 +265,7 @@ final class Reseau {
         if (!jeton.isEmpty() && !Regles.jeton(jeton)) {
             throw new Panne("jeton", "");
         }
+        refuse = "";
         coffre.ranger(jeton, "");
     }
 

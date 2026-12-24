@@ -32,16 +32,37 @@ arret() {
   exit 1
 }
 
+# melanger <référence> <ours|theirs> : fusionne. Si le catalogue a changé des deux côtés, c'est la version en ligne qui reste.
+melanger() {
+  git -C "$DOSSIER" merge -q --no-edit "$1" >/dev/null && return
+  git -C "$DOSSIER" checkout -q "--$2" catalogue.json && git -C "$DOSSIER" add catalogue.json && git -C "$DOSSIER" commit -q --no-edit && return
+  git -C "$DOSSIER" merge --abort
+  return 1
+}
+
+# publiee : la version est-elle en ligne ? Un brouillon ne compte pas, et une panne de GitHub n'est pas une réponse.
+publiee() {
+  local dit
+  dit=$(gh api "repos/$DEPOT/releases/tags/$VERSION" --silent 2>&1) && return
+  [[ $dit == *"HTTP 404"* ]] || arret "GitHub ne répond pas ($dit). Relance dans quelques minutes."
+  return 1
+}
+
 # Le code est rangé à la fin de ce fichier (voir outils/paquet.sh).
 code() {
   local paquet
   paquet=$(mktemp)
   sed '1,/^__CODE__$/d' "$MOI" | base64 -d >"$paquet"
   if [[ -d $DOSSIER/.git ]]; then
-    git -C "$DOSSIER" pull -q --no-rebase --no-edit "$paquet" main || arret "Le dossier $DOSSIER a des changements qui ne se mélangent pas avec cette version."
+    git -C "$DOSSIER" fetch -q "$paquet" main && melanger FETCH_HEAD ours || arret "Le dossier $DOSSIER a des changements qui ne se mélangent pas avec cette version."
   else
     git clone -q -b main "$paquet" "$DOSSIER" || arret "Le dossier $DOSSIER existe déjà et n'est pas ce projet."
-    git -C "$DOSSIER" remote remove origin
+    git -C "$DOSSIER" remote set-url origin "https://github.com/$DEPOT.git"
+    # Ce dossier signe avec le compte GitHub connecté, pas avec l'identité git de l'ordinateur.
+    local moi
+    moi=$(gh api user -q '"\(.id)+\(.login)"') || arret "GitHub ne répond pas. Relance dans quelques minutes."
+    git -C "$DOSSIER" config user.name "${moi#*+}"
+    git -C "$DOSSIER" config user.email "$moi@users.noreply.github.com"
   fi
   rm -f "$paquet"
 }
@@ -64,10 +85,10 @@ main() {
     read -r
     gh repo create "$DEPOT" --public --disable-wiki --description "Installe, ouvre et met à jour les applications de Xenaris" || arret "GitHub refuse de créer $DEPOT."
   fi
-  git remote get-url origin >/dev/null 2>&1 || git remote add origin "https://github.com/$DEPOT.git"
+  [[ $(git remote get-url origin) == "https://github.com/$DEPOT.git" ]] || arret "Le dossier $DOSSIER appartient à un autre dépôt : $(git remote get-url origin)."
   # Le catalogue a pu changer depuis la page Administration.
   if git ls-remote --exit-code -q origin main >/dev/null 2>&1; then
-    git pull -q --no-rebase --no-edit origin main || arret "Le dépôt en ligne ne se mélange pas avec cette version."
+    git fetch -q origin main && melanger origin/main theirs || arret "Le dépôt en ligne ne se mélange pas avec cette version."
   fi
   if ! git push -q -u origin main; then
     gh auth refresh -h github.com -s workflow # le projet contient des workflows : GitHub demande une autorisation de plus
@@ -82,11 +103,12 @@ main() {
   gh workflow run site.yml -R "$DEPOT" || arret "La page de téléchargement ne part pas."
 
   etape "4/5 Version ${VERSION#v} : Windows, Android, Linux (compte une demi-heure, laisse tourner)"
-  if ! gh release view "$VERSION" -R "$DEPOT" >/dev/null 2>&1; then
+  if ! publiee; then
     local id="" _
     id=$(fabrication)
     if [[ -z $id ]]; then
       # Un essai précédent a pu échouer : l'étiquette repart de la version corrigée.
+      gh release delete "$VERSION" -R "$DEPOT" --yes >/dev/null 2>&1 || true # un brouillon resté en route
       git push -q origin ":refs/tags/$VERSION" 2>/dev/null || true
       git tag -f "$VERSION" >/dev/null
       git push -q origin "$VERSION" || arret "GitHub refuse l'étiquette $VERSION."
@@ -98,15 +120,17 @@ main() {
       [[ -n $id ]] || arret "GitHub n'a pas lancé la fabrication."
     fi
     gh run watch "$id" -R "$DEPOT" --interval 20 || true
-    gh release view "$VERSION" -R "$DEPOT" >/dev/null 2>&1 || arret "La fabrication a échoué."
+    publiee || arret "La fabrication a échoué."
   fi
 
   etape "5/5 Installation sur cet ordinateur"
   local ici=$HOME/.local/share/xenaris-launcher-appli
   mkdir -p "$ici" "$HOME/.local/share/applications"
-  gh release download "$VERSION" -R "$DEPOT" --pattern '*.AppImage' --output "$ici/xenaris-launcher.nouveau" --clobber
-  chmod +x "$ici/xenaris-launcher.nouveau"
-  mv "$ici/xenaris-launcher.nouveau" "$ici/xenaris-launcher.AppImage"
+  if [[ ! -f $ici/xenaris-launcher.AppImage ]]; then # déjà là, il se met à jour lui-même
+    gh release download "$VERSION" -R "$DEPOT" --pattern '*.AppImage' --output "$ici/xenaris-launcher.nouveau" --clobber
+    chmod +x "$ici/xenaris-launcher.nouveau"
+    mv "$ici/xenaris-launcher.nouveau" "$ici/xenaris-launcher.AppImage"
+  fi
   cp src-tauri/icons/icon.png "$ici/icone.png"
   printf '[Desktop Entry]\nType=Application\nName=Xenaris Launcher\nExec="%s"\nIcon=%s\nCategories=Utility;\n' "$ici/xenaris-launcher.AppImage" "$ici/icone.png" >"$HOME/.local/share/applications/xenaris-launcher.desktop"
   (setsid "$ici/xenaris-launcher.AppImage" >/dev/null 2>&1 &)

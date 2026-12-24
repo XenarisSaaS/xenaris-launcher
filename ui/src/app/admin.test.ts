@@ -45,7 +45,7 @@ const node = (nameWithOwner: string, files: string[], more = {}) => ({
   latestRelease: { tagName: 'v1', releaseAssets: { nodes: files.map((name) => ({ name })) } },
   ...more,
 });
-const repos = (...nodes: object[]) => ({ 'POST graphql': { status: 200, body: { data: { viewer: { repositories: { nodes } } } } } });
+const repos = (...nodes: (object | null)[]) => ({ 'POST graphql': { status: 200, body: { data: { viewer: { login: 'Moi', repositories: { nodes } } } } } });
 
 test('un lien suffit, et rien d’écrit entre-temps n’est perdu', async () => {
   const { state, admin, saved } = world({ apps: [], connexion: 'Iv23' }, { 'GET repos/a/b': { status: 200, body: { full_name: 'A/B', name: 'B', description: 'Une phrase' } } });
@@ -57,6 +57,7 @@ test('un lien suffit, et rien d’écrit entre-temps n’est perdu', async () =>
   await assert.rejects(admin.addAddress('github.com/a/inconnu'), /a\/inconnu est introuvable/);
   await admin.addAddress('exemple.fr');
   assert.equal(saved().apps[1]?.url, 'https://exemple.fr/');
+  await assert.rejects(admin.addAddress('https://moi:secret@exemple.fr'), /mot de passe/);
 });
 
 test('un catalogue abîmé n’est jamais écrasé', async () => {
@@ -68,7 +69,7 @@ test('un catalogue abîmé n’est jamais écrasé', async () => {
 });
 
 test('ajout automatique : seulement s’il est voulu, et sans écrire pour rien', async () => {
-  const mine = repos(node('moi/launcher', ['launcher-setup.exe']), node('moi/une', ['une.apk']), node('moi/privee', ['p.apk'], { isPrivate: true }));
+  const mine = repos(node('moi/launcher', ['launcher-setup.exe']), node('moi/une', ['une.apk']), node('moi/privee', ['p.apk'], { isPrivate: true }), node('equipe/une', ['x-setup.exe']), node('moi/lue', ['l.apk'], { viewerPermission: 'READ' }), null);
   const off = world({ apps: [] }, mine);
   await off.admin.plugNew();
   assert.deepEqual(off.state.asked, ['GET repos/moi/launcher/contents/catalogue.json']);

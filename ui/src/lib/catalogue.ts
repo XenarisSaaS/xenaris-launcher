@@ -34,7 +34,7 @@ export interface Repo {
   description: string;
   site?: string;
   private: boolean;
-  /** Archivé ou copié d'ailleurs : proposé, mais jamais ajouté tout seul */
+  /** À quelqu'un d'autre, archivé ou copié d'ailleurs : proposé, mais jamais ajouté tout seul */
   aside: boolean;
   branch?: string;
   release?: { version: string; files: string[] };
@@ -97,6 +97,13 @@ export function plug(catalogue: Catalogue, repos: readonly Repo[]): Catalogue {
 export function repoOf(address: string): string | undefined {
   const [, owner, name] = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([a-z0-9-]+)\/([\w.-]+)/i.exec(address.trim()) ?? [];
   return owner && name ? `${owner}/${name.replace(/\.git$/, '')}` : undefined;
+}
+
+/** L'adresse d'un site, complète. Un mot de passe dedans serait publié, et le launcher refuserait la ligne. */
+export function siteOf(address: string): URL {
+  const url = new URL(/^https?:\/\//i.test(address) ? address : `https://${address}`);
+  if (url.username || url.password) throw new Error('Cette adresse contient un identifiant ou un mot de passe : enlève-le.');
+  return url;
 }
 
 /** GitHub échange les fichiers en base64 ; le catalogue est en UTF-8. */

@@ -449,7 +449,7 @@ export function createMobile(natif: Natif): Bridge {
     waiting = undefined;
   };
   const keepToken = (jeton: string) =>
-    natif.garderJeton({ jeton }).catch((reason: unknown) => {
+    natif.garderJeton({ jeton }).then(github.renewed, (reason: unknown) => {
       if (!(reason instanceof Panne)) throw reason;
       if (reason.code === 'jeton') throw new Refusal('Ce n’est pas un jeton GitHub. Il commence par « github_pat_ » ou « ghp_ » : copie-le en entier.');
       throw new Refusal('Le coffre du téléphone n’a pas répondu : le jeton n’a pas été enregistré. Redémarre le téléphone, puis réessaie.', reason.message);

@@ -13,7 +13,7 @@ export interface Catalogue {
 }
 
 export function parseCatalogue(text: string): Catalogue {
-  const { connexion = '', apps = [] } = JSON.parse(text) as Partial<Catalogue>;
+  const { connexion = '', apps } = JSON.parse(text) as Partial<Catalogue>;
   if (typeof connexion !== 'string' || !Array.isArray(apps)) throw new TypeError('forme inattendue');
   return { connexion, apps };
 }

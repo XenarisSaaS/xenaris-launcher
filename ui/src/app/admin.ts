@@ -1,4 +1,4 @@
-import { addRepo, addSite, decode, encode, entriesOf, plug, repoOf, type Catalogue, type Repo } from '../lib/catalogue.ts';
+import { addRepo, addSite, decode, encode, entriesOf, plug, repoOf, siteOf, type Catalogue, type Repo } from '../lib/catalogue.ts';
 import { recipe, WORKFLOW } from '../lib/publish.ts';
 import type { Launcher } from './launcher.ts';
 
@@ -8,7 +8,7 @@ const BRANCH = 'xenaris/publication';
 export const NEW_APP = (home: string) =>
   `settings/apps/new?name=Xenaris%20Launcher&url=https://github.com/${home}&public=true&webhook_active=false&contents=write&pull_requests=write&workflows=write&metadata=read`;
 /** shortcut: les 100 dépôts modifiés le plus récemment ; au-delà, l'ajout par lien marche toujours, sinon paginer. */
-const REPOS = `query { viewer { repositories(first: 100, affiliations: [OWNER, ORGANIZATION_MEMBER], ownerAffiliations: [OWNER, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) { nodes {
+const REPOS = `query { viewer { login repositories(first: 100, affiliations: [OWNER, ORGANIZATION_MEMBER], ownerAffiliations: [OWNER, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) { nodes {
   nameWithOwner name description homepageUrl isPrivate isArchived isFork viewerPermission defaultBranchRef { name }
   latestRelease { tagName releaseAssets(first: 50) { nodes { name } } }
 } } } }`;
@@ -62,9 +62,13 @@ export function createAdmin({ github, reloadCatalogue, openGithub }: Pick<Launch
   };
 
   const repos = async (): Promise<Repo[]> => {
-    const { body } = await ask<{ data?: { viewer: { repositories: { nodes: Node[] } } } }>('POST', 'graphql', { query: REPOS });
-    const nodes = body.data?.viewer.repositories.nodes ?? [];
-    return nodes
+    const { body } = await ask<{ data?: { viewer: { login: string; repositories: { nodes: (Node | null)[] } } } }>('POST', 'graphql', { query: REPOS });
+    const { login = '', repositories } = body.data?.viewer ?? {};
+    // Simple membre d'une organisation : ce que les autres y publient n'entre pas tout seul chez tout le monde.
+    const owners = [login, home.split('/')[0]].map((owner) => owner?.toLowerCase());
+    const mine = (node: Node) => node.viewerPermission === 'ADMIN' && owners.includes(node.nameWithOwner.split('/')[0]?.toLowerCase());
+    return (repositories?.nodes ?? [])
+      .filter((node) => node !== null) // caché par son organisation
       .filter((node) => node.nameWithOwner.toLowerCase() !== home.toLowerCase())
       .map((node) => ({
         path: node.nameWithOwner,
@@ -72,7 +76,7 @@ export function createAdmin({ github, reloadCatalogue, openGithub }: Pick<Launch
         description: node.description ?? '',
         site: node.homepageUrl || undefined,
         private: node.isPrivate,
-        aside: node.isArchived || node.isFork,
+        aside: node.isArchived || node.isFork || !mine(node),
         branch: node.defaultBranchRef && !node.isArchived && node.viewerPermission !== 'READ' ? node.defaultBranchRef.name : undefined,
         release: node.latestRelease ? { version: node.latestRelease.tagName, files: node.latestRelease.releaseAssets.nodes.map(({ name }) => name) } : undefined,
       }));
@@ -82,7 +86,7 @@ export function createAdmin({ github, reloadCatalogue, openGithub }: Pick<Launch
   const addAddress = async (address: string): Promise<Catalogue> => {
     const path = repoOf(address);
     if (!path) {
-      const url = new URL(/^https?:\/\//i.test(address) ? address : `https://${address}`);
+      const url = siteOf(address);
       return write(`Ajoute ${url.host}`, (catalogue) => {
         const next = addSite(catalogue, url);
         if (next === catalogue) throw new Error('Ce site est déjà dans le catalogue.');

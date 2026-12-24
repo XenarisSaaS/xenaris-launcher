@@ -32,7 +32,7 @@ const TREES: Record<string, string[]> = { 'xXxenarisXx/XenClothes': ['pubspec.ya
 
 export function demoGithub({ method, path, body }: Commands['github']['args']): Commands['github']['result'] {
   const ok = (reply: unknown) => ({ status: 200, body: reply });
-  if (path === 'graphql') return ok({ data: { viewer: { repositories: { nodes: NODES } } } });
+  if (path === 'graphql') return ok({ data: { viewer: { login: 'gabin', repositories: { nodes: NODES } } } });
   if (path.endsWith('contents/catalogue.json')) {
     if (method === 'GET') return ok({ content: encode(catalogue), sha: String(sha) });
     const sent = body as { content: string; sha: string };

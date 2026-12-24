@@ -54,6 +54,7 @@ export interface Natif {
   abis: string[];
   /** « retour » : le launcher revient devant, ou une application a changé. « depart » : il n'est plus visible. */
   ecouter(signaler: (evenement: 'retour' | 'depart') => void): void;
+  /** Un jeton est rangé, et GitHub en veut encore */
   connecte(): boolean;
   connexionLimitee(): boolean;
 
@@ -65,6 +66,8 @@ export interface Natif {
   connexion(demande: { chemin: 'login/device/code' | 'login/oauth/access_token'; champs: Record<string, string> }): Promise<Record<string, string>>;
   /** Chaîne vide : oublie tout */
   garderJeton(demande: { jeton: string }): Promise<void>;
+  /** GitHub ne veut plus du jeton rangé : il ne part plus, et ce qui est public reste lisible. */
+  taire(demande: object): Promise<void>;
 
   /** `recu` est absent quand GitHub a refusé. */
   telecharger(demande: { depot: string; fichier: number; octets: number; empreinte: string }, avance: (octets: number) => void, signal?: AbortSignal): Promise<Reponse & { recu?: Recu }>;
@@ -108,7 +111,7 @@ export function coquille(): Natif {
   });
 
   const ask =
-    <K extends 'lire' | 'administrer' | 'connexion' | 'garderJeton' | 'jeter' | 'autorisation' | 'desinstaller' | 'installer' | 'ouvrir' | 'navigateur' | 'paquets'>(name: K) =>
+    <K extends 'lire' | 'administrer' | 'connexion' | 'garderJeton' | 'taire' | 'jeter' | 'autorisation' | 'desinstaller' | 'installer' | 'ouvrir' | 'navigateur' | 'paquets'>(name: K) =>
     (request: Parameters<Natif[K]>[0], signal?: AbortSignal) =>
       send(name, request, undefined, signal) as ReturnType<Natif[K]>;
   const send = (name: string, request: unknown, progress?: (bytes: number) => void, signal?: AbortSignal) =>
@@ -130,6 +133,7 @@ export function coquille(): Natif {
     administrer: ask('administrer'),
     connexion: ask('connexion'),
     garderJeton: ask('garderJeton'),
+    taire: ask('taire'),
     telecharger: (request, progress, signal) => send('telecharger', request, progress, signal),
     jeter: ask('jeter'),
     autorisation: ask('autorisation'),
