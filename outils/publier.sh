@@ -58,13 +58,19 @@ code() {
   if [[ -d $DOSSIER/.git ]]; then
     { git -C "$DOSSIER" fetch -q "$paquet" main && melanger FETCH_HEAD ours; } || arret "Le dossier $DOSSIER a des changements qui ne se mélangent pas avec cette version."
   else
-    git clone -q -b main "$paquet" "$DOSSIER" || arret "Le dossier $DOSSIER existe déjà et n'est pas ce projet."
-    git -C "$DOSSIER" remote set-url origin "https://github.com/$DEPOT.git"
+    rmdir "$DOSSIER" 2>/dev/null || true # vide, il ne gêne pas
+    [[ ! -e $DOSSIER ]] || arret "Le dossier $DOSSIER existe déjà et n'est pas ce projet."
+    # Préparé à côté, puis mis en place d'un coup : un arrêt en route ne laisse jamais un dossier à moitié réglé, que la relance
+    # prendrait pour le bon.
+    local neuf=$DOSSIER.nouveau moi
+    rm -rf "$neuf"
+    git clone -q -b main "$paquet" "$neuf" || arret "Le dossier $DOSSIER n'a pas pu être créé."
+    git -C "$neuf" remote set-url origin "https://github.com/$DEPOT.git"
     # Ce dossier signe avec le compte GitHub connecté, pas avec l'identité git de l'ordinateur.
-    local moi
     moi=$(gh api user -q '"\(.id)+\(.login)"') || arret "GitHub ne répond pas. Relance dans quelques minutes."
-    git -C "$DOSSIER" config user.name "${moi#*+}"
-    git -C "$DOSSIER" config user.email "$moi@users.noreply.github.com"
+    git -C "$neuf" config user.name "${moi#*+}"
+    git -C "$neuf" config user.email "$moi@users.noreply.github.com"
+    mv "$neuf" "$DOSSIER"
   fi
   rm -f "$paquet"
 }
