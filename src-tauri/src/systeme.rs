@@ -1,5 +1,6 @@
 //! Ce que le launcher demande au système : ouvrir le navigateur, lancer un programme sans rien lui léguer de travers.
 
+use std::path::PathBuf;
 use std::process::Command;
 
 /// Ouvre une adresse avec le navigateur du système. Elle vient du catalogue ou de la bibliothèque, déjà vérifiée ; jamais de l'interface.
@@ -25,6 +26,15 @@ pub fn hors_appimage(commande: &mut Command) -> &mut Command {
         }
     }
     commande.env_remove("GTK_THEME")
+}
+
+/// Le fichier AppImage de ce launcher. Ouvert depuis une autre AppImage, il hérite de ses variables : son programme doit être dans le
+/// dossier qu'elles donnent, sinon c'est l'autre application qui serait remplacée.
+pub fn appimage() -> Option<PathBuf> {
+    let racine = PathBuf::from(std::env::var_os("APPDIR")?).canonicalize().ok()?;
+    // nosemgrep: rust.lang.security.current-exe.current-exe -- comparé à un dossier, jamais lancé
+    let programme = std::env::current_exe().ok()?.canonicalize().ok()?;
+    std::env::var_os("APPIMAGE").filter(|_| programme.starts_with(racine)).map(PathBuf::from)
 }
 
 /// Un outil en ligne de commande : sans la fenêtre noire que Windows ouvrirait.

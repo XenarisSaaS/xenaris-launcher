@@ -87,7 +87,7 @@ fn zone_de_notification() -> bool {
 async fn se_mettre_a_jour(app: &AppHandle, moteur: &Moteur, ouverture: bool) -> Option<()> {
     let depot = soi::DEPOT.filter(|_| moteur.mises_a_jour_seules())?;
     let cachee = || app.get_webview_window("principale").is_none_or(|f| !f.is_visible().unwrap_or(true));
-    let appimage = app.env().appimage;
+    let appimage = systeme::appimage();
     // Installé par un paquet .deb ou .rpm : remplacer ses fichiers demanderait un mot de passe.
     let possible = if cfg!(windows) { ouverture || cachee() } else { appimage.is_some() };
     if !possible {
@@ -103,7 +103,7 @@ async fn se_mettre_a_jour(app: &AppHandle, moteur: &Moteur, ouverture: bool) -> 
         installateur.spawn().ok()?;
         app.exit(0);
     } else {
-        soi::remplacer(&recu, appimage?.as_ref()).ok()?;
+        soi::remplacer(&recu, &appimage?).ok()?;
         if demarre_discret() && cachee() {
             app.restart(); // avec les mêmes arguments : il reste caché
         }
