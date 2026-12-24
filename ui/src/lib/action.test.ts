@@ -116,6 +116,7 @@ test('un serveur Docker n’affiche jamais la taille de son compose.yaml', () =>
   assert.equal(hint(app({ latest: small }, server)), 'Tourne sur cet ordinateur, avec Docker.');
   assert.equal(hint(app({ status: 'ready', installed, latest: small, updatable: true }, server)), 'Version 1.5.0');
   assert.match(hint(app({ status: 'working', progress: { phase: 'install', done: 0 } }, server)), /quelques minutes/);
+  assert.match(hint(app({ status: 'working', installed, progress: { phase: 'install', done: 0 } }, server)), /quelques secondes/);
   assert.equal(diskSize(app({ status: 'ready', installed }, server)), undefined);
   assert.equal(diskSize(app({ status: 'ready', installed })), installed.bytes);
 });

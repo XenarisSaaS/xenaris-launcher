@@ -109,7 +109,10 @@ export function hint(app: App, { speed: pace, settings, quietFrom, offline }: Hi
   const next = latest && version(latest.version);
   if (status === 'working') {
     if (progress?.phase === 'verify') return 'On vérifie que c’est bien le fichier publié.';
-    if (progress?.phase === 'install') return info.kind === 'docker' ? 'Docker prépare les conteneurs. La première fois, compte quelques minutes.' : 'Presque prêt.';
+    if (progress?.phase === 'install') {
+      if (info.kind !== 'docker') return 'Presque prêt.';
+      return installed ? 'Le serveur s’éteindra quelques secondes, une fois la nouvelle version téléchargée.' : 'Docker prépare les conteneurs. La première fois, compte quelques minutes.';
+    }
     if (!progress || !pace) return '';
     return progress.total ? `${speed(pace)}, ${remaining((progress.total - progress.done) / pace)}` : speed(pace);
   }

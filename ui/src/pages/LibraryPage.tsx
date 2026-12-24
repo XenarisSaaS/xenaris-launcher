@@ -2,7 +2,7 @@ import { Plus, RefreshCw } from 'lucide-react';
 import type { App } from '../contrat.ts';
 import { useLaunched, useLauncher } from '../app/launcher.ts';
 import { link } from '../app/route.ts';
-import { cardNote, inkOf } from '../lib/action.ts';
+import { cardNote, inkOf, refused } from '../lib/action.ts';
 import { buttonClass } from '../lib/classes.ts';
 import { quietFrom, sortApps } from '../lib/library.ts';
 import { MainButton } from '../ui/MainButton.tsx';
@@ -101,7 +101,8 @@ function Summary({ apps, installed }: { apps: App[]; installed: number }) {
           , <strong className={strong}>{updates > 1 ? `${updates} mises à jour prêtes` : '1 mise à jour prête'}</strong>.
         </>
       ) : (
-        ', tout est à jour.'
+        // Une version refusée : rien à installer, mais « tout est à jour » serait faux.
+        !apps.some(({ state }) => refused(state)) && ', tout est à jour.'
       )}
     </>
   );
