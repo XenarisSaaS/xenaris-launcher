@@ -31,10 +31,11 @@ impl Ordinateur {
 pub enum Format {
     AppImage,
     Nsis,
+    Msi,
     Zip,
 }
 
-/// `.AppImage` sous Linux ; sous Windows, l'installateur `*-setup.exe`, sinon une archive `.zip` qui dit être pour Windows.
+/// `.AppImage` sous Linux ; sous Windows, l'installateur `*-setup.exe`, sinon `.msi`, sinon une archive `.zip` qui dit être pour Windows.
 pub fn choisir(ordinateur: Ordinateur, fichiers: &[Fichier]) -> Option<(Format, &Fichier)> {
     let parmi = |format, convient: fn(&str) -> bool| {
         let bon = |f: &&Fichier| convient(&f.name.to_ascii_lowercase()) && pour_ce_processeur(&f.name, ordinateur.processeur);
@@ -42,7 +43,7 @@ pub fn choisir(ordinateur: Ordinateur, fichiers: &[Fichier]) -> Option<(Format, 
     };
     match ordinateur.systeme {
         Systeme::Linux => parmi(Format::AppImage, |nom| nom.ends_with(".appimage")),
-        Systeme::Windows => parmi(Format::Nsis, |nom| nom.ends_with("-setup.exe")).or_else(|| {
+        Systeme::Windows => parmi(Format::Nsis, |nom| nom.ends_with("-setup.exe")).or_else(|| parmi(Format::Msi, |nom| nom.ends_with(".msi"))).or_else(|| {
             // « projet-1.0.zip » peut être n'importe quoi : du code source, une version pour Mac…
             parmi(Format::Zip, |nom| nom.ends_with(".zip") && mots(nom).any(|m| matches!(m, "win" | "windows" | "win64" | "win32" | "winx64" | "portable")))
         }),
@@ -121,8 +122,20 @@ mod tests {
     #[test]
     fn rien_d_autre_n_est_tente() {
         assert_eq!(choix(LINUX, &["App.deb", "App.AppImage.zsync", "App.AppImage.sig", "App-linux.zip", "App.sh", "App.exe"]), None);
-        assert_eq!(choix(WINDOWS, &["App.exe", "App.msi", "App.zip", "App-macos-x64.zip", "App-linux-x64.zip", "source.zip", "App-setup.exe.sig"]), None);
+        assert_eq!(
+            choix(WINDOWS, &["App.exe", "App.msi.sha256", "App.zip", "App-macos-x64.zip", "App-linux-x64.zip", "source.zip", "App-setup.exe.sig"]),
+            None
+        );
         assert_eq!(choix(LINUX, &[]), None);
+    }
+
+    /// Les noms que publie FastStage (paquets/publier.sh et windows.yml).
+    #[test]
+    fn faststage() {
+        let publies = &["FastStage-1.0.42-x86_64.AppImage", "FastStage-1.0.42.exe", "FastStage-1.0.42.msi"];
+        assert_eq!(choix(LINUX, publies), Some((Format::AppImage, "FastStage-1.0.42-x86_64.AppImage".into())));
+        assert_eq!(choix(WINDOWS, publies), Some((Format::Msi, "FastStage-1.0.42.msi".into())));
+        assert_eq!(choix(WINDOWS, &["App-1.0.msi", "App-1.0-setup.exe"]).unwrap().0, Format::Nsis);
     }
 
     #[test]

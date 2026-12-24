@@ -1,6 +1,6 @@
 //! De quoi essayer pour de vrai sans Internet ni application : un serveur HTTP local, des programmes en trois lignes, et des coupures.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -36,7 +36,7 @@ pub fn script(dossier: &Path, nom: &str, corps: &str) -> PathBuf {
     chemin
 }
 
-/// Répond à chaque demande avec la fonction donnée, et garde ce qu'il a reçu (ligne et en-têtes, en minuscules sauf la première ligne).
+/// Répond à chaque demande avec la fonction donnée, et garde ce qu'il a reçu : ligne, en-têtes en minuscules, puis le corps s'il y en a un.
 pub struct Serveur {
     pub adresse: String,
     pub recues: Arc<Mutex<Vec<String>>>,
@@ -53,8 +53,14 @@ impl Serveur {
                 let (journal, repondre) = (journal.clone(), repondre.clone());
                 std::thread::spawn(move || {
                     let mut connexion = connexion;
-                    let lignes = BufReader::new(connexion.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|l| !l.is_empty());
-                    let demande = lignes.enumerate().map(|(i, l)| if i == 0 { l } else { l.to_lowercase() }).collect::<Vec<_>>().join("\n");
+                    let mut lecteur = BufReader::new(connexion.try_clone().unwrap());
+                    let lignes = lecteur.by_ref().lines().map_while(Result::ok).take_while(|l| !l.is_empty());
+                    let mut demande = lignes.enumerate().map(|(i, l)| if i == 0 { l } else { l.to_lowercase() }).collect::<Vec<_>>().join("\n");
+                    let taille = demande.lines().find_map(|l| l.strip_prefix("content-length: ")?.parse().ok()).unwrap_or(0);
+                    if taille > 0 {
+                        demande.push('\n');
+                        let _ = lecteur.take(taille).read_to_string(&mut demande);
+                    }
                     journal.lock().unwrap().push(demande.clone());
                     repondre(&demande, &mut connexion);
                 });

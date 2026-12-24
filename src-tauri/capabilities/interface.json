@@ -19,6 +19,10 @@
     "allow-settings",
     "allow-save-settings",
     "allow-save-token",
-    "allow-open-page"
+    "allow-open-page",
+    "allow-connect",
+    "allow-open-github",
+    "allow-github",
+    "allow-reload-catalogue"
   ]
 }

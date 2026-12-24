@@ -115,20 +115,50 @@ pub struct App {
     pub state: AppState,
 }
 
+/// Le compte GitHub connecté. `admin` : il peut écrire dans le dépôt du catalogue. C'est GitHub qui le dit, et qui le fait respecter.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub login: String,
+    pub admin: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub auto_update: bool,
     pub start_with_computer: bool,
-    pub has_token: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<Account>,
+    /// Le dépôt qui tient le catalogue commun. Absent : un launcher fabriqué à la main, sans dépôt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalogue: Option<String>,
     pub folder: String,
     pub version: String,
+}
+
+/// La réponse de `connect`. Vide : c'est fait. Avec `code` : à taper sur `page`, la suite arrive par l'événement `account`. `page` seule :
+/// un jeton à y créer, puis à coller (`save_token`). `page` est relative à github.com.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Connection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+}
+
+/// La réponse de GitHub à une demande de l'administration.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GithubReply {
+    pub status: u16,
+    pub body: serde_json::Value,
 }
 
 /// Événement : l'état complet d'une application, à chaque changement.
 pub const APP_STATE: &str = "app-state";
 /// Événement : la liste a changé, à relire avec `list`.
 pub const APPS: &str = "apps";
+/// Événement : le compte connecté a changé, à relire avec `settings`. Porte une phrase si la connexion a échoué.
+pub const ACCOUNT: &str = "account";
 
 #[cfg(test)]
 mod tests {
@@ -195,8 +225,13 @@ mod tests {
     fn memes_champs_que_l_interface() {
         assert_eq!(cles(&to_value(info()).unwrap()), champs("AppInfo"));
         assert_eq!(cles(&to_value(etat()).unwrap()), champs("AppState"));
-        let reglages = Settings { auto_update: true, start_with_computer: false, has_token: false, folder: "/".into(), version: "1".into() };
-        assert_eq!(cles(&to_value(reglages).unwrap()), champs("Settings"));
+        let account = Account { login: "a".into(), admin: true };
+        assert_eq!(cles(&to_value(&account).unwrap()), champs("Account"));
+        let (folder, version, catalogue) = ("/".into(), "1".into(), Some("a/b".into()));
+        let reglages = to_value(Settings { auto_update: true, start_with_computer: false, account: Some(account), catalogue, folder, version }).unwrap();
+        assert_eq!(reglages.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>(), champs("Settings"));
+        assert_eq!(cles(&to_value(Connection { code: Some("c".into()), page: Some("p".into()) }).unwrap()), champs("Connection"));
+        assert_eq!(cles(&to_value(GithubReply { status: 200, body: Value::Null }).unwrap()), champs("GithubReply"));
         let app = to_value(App { info: info(), state: etat() }).unwrap();
         assert_eq!(app.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>(), champs("App"));
     }
@@ -206,7 +241,9 @@ mod tests {
         assert_eq!(json!([Kind::Release, Kind::Docker, Kind::Web]), json!(choix("Kind")));
         assert_eq!(json!([Phase::Download, Phase::Verify, Phase::Install]), json!(choix("Phase")));
         assert_eq!(json!([Status::Absent, Status::Working, Status::Ready, Status::Running, Status::Unavailable]), json!(choix("Status")));
-        assert!(JUMEAU.contains(&format!("APP_STATE = '{APP_STATE}'")) && JUMEAU.contains(&format!("APPS = '{APPS}'")));
+        for (nom, valeur) in [("APP_STATE", APP_STATE), ("APPS", APPS), ("ACCOUNT", ACCOUNT)] {
+            assert!(JUMEAU.contains(&format!("{nom} = '{valeur}'")));
+        }
     }
 
     /// Un champ facultatif absent ne doit pas arriver en `null` : l'interface teste `undefined`.
@@ -224,7 +261,7 @@ mod tests {
         let (declarees, capacites) = (include_str!("../build.rs"), include_str!("../capabilities/interface.json"));
         let corps = corps("Commands");
         let noms: Vec<_> = corps.lines().filter_map(|l| l.trim().split_once(": { args:").map(|(nom, _)| nom)).collect();
-        assert_eq!(noms.len(), 14);
+        assert_eq!(noms.len(), 18);
         for nom in noms {
             assert!(declarees.contains(&format!("\"{nom}\"")), "{nom} manque dans build.rs");
             assert!(capacites.contains(&format!("\"allow-{}\"", nom.replace('_', "-"))), "{nom} manque dans les capacités");

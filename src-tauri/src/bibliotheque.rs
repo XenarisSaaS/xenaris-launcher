@@ -1,12 +1,37 @@
-//! Les applications connues : celles du catalogue embarqué, puis celles que l'utilisateur ajoute par leur adresse.
+//! Les applications connues : celles du catalogue commun (catalogue.json du dépôt du launcher, une copie est embarquée), puis celles que
+//! l'utilisateur ajoute par leur adresse.
 
 use crate::contrat::{AppInfo, Kind};
 use reqwest::Url;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Celles livrées avec le launcher.
-pub fn catalogue() -> Vec<AppInfo> {
-    serde_json::from_str(include_str!("../../catalogue.json")).expect("catalogue.json est vérifié par un test")
+/// Ce que l'administrateur publie pour tout le monde. Les lignes restent telles qu'il les a écrites : une version plus ancienne du launcher
+/// ignore ce qu'elle ne comprend pas, sans perdre le reste.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Catalogue {
+    /// L'identifiant public de l'application GitHub qui sert à se connecter par code. Vide : connexion par jeton.
+    pub connexion: String,
+    pub apps: Vec<Value>,
+}
+
+impl Catalogue {
+    pub fn embarque() -> Self {
+        serde_json::from_str(include_str!("../../catalogue.json")).expect("catalogue.json est vérifié par un test")
+    }
+
+    /// Les fiches sûres, et si elles sont montrées. Masquée, une application ne reste que chez ceux qui l'ont installée.
+    pub fn fiches(&self) -> Vec<(AppInfo, bool)> {
+        let mut fiches: Vec<(AppInfo, bool)> = Vec::new();
+        for ligne in &self.apps {
+            let Ok(info) = serde_json::from_value::<AppInfo>(ligne.clone()) else { continue };
+            if valide(&info) && fiches.iter().all(|(autre, _)| autre.id != info.id) {
+                fiches.push((AppInfo { added: false, ..info }, ligne["hidden"] != true));
+            }
+        }
+        fiches
+    }
 }
 
 /// Le fichier des ajouts est à l'utilisateur : une ligne abîmée ou inventée est ignorée, les autres restent.
@@ -32,7 +57,7 @@ fn id_valide(id: &str) -> bool {
     (1..=64).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 
-fn depot_valide(depot: &str) -> bool {
+pub fn depot_valide(depot: &str) -> bool {
     let Some((proprietaire, nom)) = depot.split_once('/') else { return false };
     let proprietaire_ok = (1..=39).contains(&proprietaire.len()) && proprietaire.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
     let nom_ok = (1..=100).contains(&nom.len()) && nom.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)) && nom != "." && nom != "..";
@@ -110,11 +135,21 @@ mod tests {
 
     #[test]
     fn catalogue_valide() {
-        let apps = catalogue();
-        assert_eq!(apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["xensecure", "xensecure-serveur"]);
-        for app in &apps {
-            assert!(valide(app) && !app.added, "{}", app.id);
-        }
+        let catalogue = Catalogue::embarque();
+        let fiches = catalogue.fiches();
+        assert_eq!(fiches.iter().map(|(a, _)| a.id.as_str()).collect::<Vec<_>>(), ["xensecure", "faststage", "xensecure-serveur"]);
+        assert_eq!(fiches.len(), catalogue.apps.len(), "aucune ligne écartée");
+    }
+
+    #[test]
+    fn catalogue_lu_avec_prudence() {
+        let ligne = |id: &str, depot: &str| serde_json::json!({ "id": id, "name": "A", "tagline": "", "description": "", "kind": "release", "repo": depot });
+        let mut masquee = ligne("c", "a/c");
+        masquee["hidden"] = true.into();
+        masquee["nouveau"] = "champ d'une version suivante".into();
+        let apps = vec![ligne("a", "a/a"), ligne("a", "pirate/a"), ligne("../b", "a/b"), Value::Null, ligne("d", "a/../d"), masquee];
+        let vues: Vec<_> = Catalogue { apps, ..Catalogue::default() }.fiches().into_iter().map(|(a, montree)| (a.id, a.repo.unwrap(), montree)).collect();
+        assert_eq!(vues, [("a".to_owned(), "a/a".to_owned(), true), ("c".to_owned(), "a/c".to_owned(), false)]);
     }
 
     #[test]

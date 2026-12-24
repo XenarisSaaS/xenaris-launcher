@@ -2,9 +2,9 @@
 //!
 //! Rien ici ne connaît la fenêtre : les changements partent par `prevenir`, et l'interface ne donne que des identifiants.
 
-use crate::bibliotheque::{ajoutees, catalogue, lire_adresse};
+use crate::bibliotheque::{ajoutees, lire_adresse};
 use crate::coffre::Coffre;
-use crate::contrat::{App, AppInfo, AppState, Installed, Kind, Latest, Phase, Problem, Progress, Status};
+use crate::contrat::{Account, App, AppInfo, AppState, Installed, Kind, Latest, Phase, Problem, Progress, Status};
 use crate::docker::Docker;
 use crate::donnees;
 use crate::fichiers::{Format, Ordinateur, choisir};
@@ -32,12 +32,21 @@ const COMPOSE: &str = "compose.yaml";
 pub enum Evenement {
     Etat(Box<AppState>),
     Liste,
+    /// Le compte connecté a changé ; ou une phrase, si la connexion demandée a échoué.
+    Compte(Option<String>),
 }
 
-/// Ce que les tests remplacent : l'adresse de GitHub, le programme docker, le navigateur et les attentes.
+/// Ce que les tests remplacent : les adresses de GitHub, les programmes docker et gh, le navigateur et les attentes.
 pub struct Dehors {
     pub api: Url,
+    pub site: Url,
     pub coffre: Arc<Coffre>,
+    /// De quoi renouveler ce que `coffre` garde, après une connexion par code.
+    pub suite: Arc<Coffre>,
+    /// Le dépôt qui tient le catalogue commun.
+    pub catalogue: Option<String>,
+    /// GitHub CLI : s'il est connecté, le launcher l'est d'un clic.
+    pub gh: PathBuf,
     pub docker: Docker,
     pub navigateur: Box<dyn Fn(&str) + Send + Sync>,
     pub prevenir: Box<dyn Fn(Evenement) + Send + Sync>,
@@ -72,6 +81,8 @@ struct Suivi {
 
 struct Memoire {
     apps: Vec<(AppInfo, Suivi)>,
+    copie: Copie,
+    compte: Option<Account>,
     reglages: Reglages,
 }
 
@@ -102,6 +113,8 @@ pub struct Moteur {
     /// Un événement à la fois : le dernier envoyé dit toujours le dernier état.
     tour: Mutex<()>,
     recherche: tokio::sync::Mutex<()>,
+    /// Un code GitHub est affiché : on attend qu'il soit tapé. Lâché, on n'attend plus.
+    attente: Mutex<Option<watch::Sender<bool>>>,
 }
 
 /// Le fichier d'une version qui sert ici, et comment l'installer (`None` : compose.yaml).
@@ -176,21 +189,29 @@ impl Moteur {
     /// Relit ce qui est installé, efface les restes d'une action coupée et retrouve les applications encore ouvertes.
     pub fn ouvrir(dossier: PathBuf, dehors: Dehors) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
         fs::create_dir_all(dossier.join("apps"))?;
-        let github = Github::new(dehors.api.clone(), dehors.coffre.clone(), dossier.join("versions.json"))?;
-        let mut infos = catalogue();
+        let github = Github::new(dehors.api.clone(), dehors.site.clone(), dehors.coffre.clone(), dehors.suite.clone(), dossier.join("versions.json"))?;
+        let copie = Copie::lire(&dossier);
+        github.connexion_par_code(&copie.catalogue.connexion);
+        let mut infos = copie.apps(|id| Place::new(&dossier.join("apps"), id).fiche().is_some());
         for ajoutee in ajoutees(donnees::lire(&dossier.join("bibliotheque.json"))) {
             if infos.iter().all(|i| i.id != ajoutee.id) {
                 infos.push(ajoutee);
             }
         }
         let moteur = Arc::new(Self {
-            memoire: Mutex::new(Memoire { apps: Vec::new(), reglages: donnees::lire(&dossier.join("reglages.json")) }),
+            memoire: Mutex::new(Memoire {
+                apps: Vec::new(),
+                copie,
+                compte: donnees::lire(&dossier.join("compte.json")),
+                reglages: donnees::lire(&dossier.join("reglages.json")),
+            }),
             ordinateur: Ordinateur::celui_ci(),
             github,
             dehors,
             dossier,
             tour: Mutex::new(()),
             recherche: tokio::sync::Mutex::new(()),
+            attente: Mutex::default(),
         });
         let suivre = |info: AppInfo| {
             let place = moteur.place(&info.id);
@@ -289,8 +310,9 @@ impl Moteur {
     async fn chercher(self: &Arc<Self>) -> Result<(), Erreur> {
         let _seule = self.recherche.lock().await;
         self.regarder_docker().await;
-        let coffre = self.dehors.coffre.clone();
-        let _ = a_part(move || Ok(coffre.jeton().is_some())).await; // peut attendre l'ouverture du coffre : pas sur le fil des demandes
+        // Demande le jeton, ce qui peut attendre l'ouverture du coffre : pas sur le fil des demandes.
+        let _ = self.reconnaitre().await;
+        let _ = self.relire_catalogue().await;
         // Deux applications du même dépôt : une seule demande.
         let depots: BTreeSet<_> = self.memoire.lock().unwrap().apps.iter().filter_map(|(info, _)| info.repo.clone()).collect();
         for depot in depots {
@@ -549,6 +571,7 @@ impl Moteur {
             self.changer(id, |s| (s.fiche, s.tourne) = (None, false));
         }
         reservation.finir(retiree);
+        self.oublier_les_gardees();
         Ok(())
     }
 
@@ -765,18 +788,9 @@ impl Moteur {
         Ok(())
     }
 
-    pub async fn a_un_jeton(&self) -> bool {
+    async fn a_un_jeton(&self) -> bool {
         let coffre = self.dehors.coffre.clone();
         a_part(move || Ok(coffre.jeton().is_some())).await.unwrap_or(false)
-    }
-
-    /// Enregistre le jeton (ou l'oublie), puis cherche tout de suite avec lui : un dépôt privé apparaît sans attendre.
-    pub async fn enregistrer_jeton(self: &Arc<Self>, jeton: String) -> Result<(), String> {
-        let coffre = self.dehors.coffre.clone();
-        a_part(move || coffre.enregistrer(&jeton).map_err(Echec::Probleme)).await.map_err(message)?;
-        let moteur = self.clone();
-        spawn(async move { moteur.chercher().await });
-        Ok(())
     }
 
     /// Une action est en cours : ce n'est pas le moment de redémarrer.
@@ -792,6 +806,10 @@ fn message(echec: Echec) -> String {
     }
 }
 
+#[path = "commun.rs"]
+mod commun;
+use commun::Copie;
+
 #[path = "serveur.rs"]
 mod serveur;
 
@@ -806,3 +824,7 @@ mod scenarios;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "scenarios_serveur.rs"]
 mod scenarios_serveur;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "scenarios_commun.rs"]
+mod scenarios_commun;

@@ -41,14 +41,37 @@ export interface App {
   state: AppState;
 }
 
+/** Le compte GitHub connecté. Son jeton ne vient jamais ici. */
+export interface Account {
+  login: string;
+  /** Il peut écrire dans le dépôt du catalogue. C'est GitHub qui le dit, et qui le fait respecter */
+  admin: boolean;
+}
+
 export interface Settings {
   autoUpdate: boolean;
   startWithComputer: boolean;
-  /** Un jeton GitHub est enregistré. Sa valeur ne revient jamais ici */
-  hasToken: boolean;
+  account?: Account;
+  /** « propriétaire/dépôt » du catalogue commun. Absent : un launcher fabriqué à la main */
+  catalogue?: string;
   /** Où vont les applications (affiché, pas modifiable) */
   folder: string;
   version: string;
+}
+
+/**
+ * La réponse de connect. Vide : c'est fait. Avec code : à taper sur page, la suite arrive par l'événement « account ».
+ * page seule : un jeton à y créer, puis à coller (save_token). page est relative à github.com.
+ */
+export interface Connection {
+  code?: string;
+  page?: string;
+}
+
+/** La réponse de GitHub à une demande de l'administration. */
+export interface GithubReply {
+  status: number;
+  body: unknown;
 }
 
 /** Commandes : nom Tauri → arguments → réponse. Une erreur arrive comme une chaîne prête à afficher. */
@@ -67,13 +90,23 @@ export interface Commands {
   remove: { args: { id: string }; result: void };
   settings: { args: void; result: Settings };
   save_settings: { args: { autoUpdate?: boolean; startWithComputer?: boolean }; result: Settings };
-  /** Chaîne vide : oublie le jeton */
+  /** Chaîne vide : déconnecte */
   save_token: { args: { token: string }; result: Settings };
   /** Page des versions de l'application, dans le navigateur */
   open_page: { args: { id: string }; result: void };
+  /** Se connecter avec GitHub */
+  connect: { args: void; result: Connection };
+  /** Une page de github.com, dans le navigateur */
+  open_github: { args: { path: string }; result: void };
+  /** Pour l'administration : une demande à l'API de GitHub avec le compte connecté. La coquille refuse ce qui n'est pas prévu */
+  github: { args: { method: 'GET' | 'PUT' | 'POST'; path: string; body?: unknown }; result: GithubReply };
+  /** Relit le catalogue commun tout de suite */
+  reload_catalogue: { args: void; result: void };
 }
 
 /** Événement « app-state » : l'état complet d'une application, à chaque changement (progression : 10 fois par seconde au plus). */
 export const APP_STATE = 'app-state';
-/** Événement « apps » : la liste a changé (ajout ou retrait), à relire avec list. */
+/** Événement « apps » : la liste a changé (ajout, retrait, ou nouveau catalogue), à relire avec list. */
 export const APPS = 'apps';
+/** Événement « account » : le compte connecté a changé, à relire avec settings. Porte une phrase si la connexion a échoué. */
+export const ACCOUNT = 'account';

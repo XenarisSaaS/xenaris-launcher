@@ -1,11 +1,13 @@
-//! Le jeton GitHub, dans le coffre du système (Secret Service, Gestionnaire d'identification Windows). Jamais dans un fichier.
+//! La connexion à GitHub, dans le coffre du système (Secret Service, Gestionnaire d'identification Windows). Jamais dans un fichier.
 
 use crate::contrat::Problem;
 use keyring_core::{CredentialStore, Entry, Error};
 use std::sync::{Arc, Mutex};
 
 const SERVICE: &str = "fr.xenaris.launcher";
-const COMPTE: &str = "github";
+/// Le jeton, et celui qui sert à le renouveler (connexion par code : le premier ne vit que huit heures).
+pub const JETON: &str = "github";
+pub const SUITE: &str = "github-suite";
 
 enum Lu {
     PasEncore,
@@ -16,12 +18,13 @@ enum Lu {
 
 pub struct Coffre {
     magasin: Box<dyn Fn() -> Result<Arc<CredentialStore>, Error> + Send + Sync>,
+    compte: &'static str,
     lu: Mutex<Lu>,
 }
 
 impl Coffre {
-    pub fn du_systeme() -> Self {
-        Self::avec(|| {
+    pub fn du_systeme(compte: &'static str) -> Self {
+        Self::avec(compte, || {
             #[cfg(target_os = "linux")]
             return Ok(zbus_secret_service_keyring_store::Store::new()?);
             #[cfg(windows)]
@@ -31,12 +34,12 @@ impl Coffre {
         })
     }
 
-    pub fn avec(magasin: impl Fn() -> Result<Arc<CredentialStore>, Error> + Send + Sync + 'static) -> Self {
-        Self { magasin: Box::new(magasin), lu: Mutex::new(Lu::PasEncore) }
+    pub fn avec(compte: &'static str, magasin: impl Fn() -> Result<Arc<CredentialStore>, Error> + Send + Sync + 'static) -> Self {
+        Self { magasin: Box::new(magasin), compte, lu: Mutex::new(Lu::PasEncore) }
     }
 
     fn entree(&self) -> Result<Entry, Error> {
-        (self.magasin)()?.build(SERVICE, COMPTE, None)
+        (self.magasin)()?.build(SERVICE, self.compte, None)
     }
 
     /// Lu une fois, puis gardé en mémoire. La première lecture peut attendre que l'utilisateur ouvre son coffre.
@@ -88,7 +91,7 @@ mod tests {
     fn en_memoire() -> (Coffre, Coffre) {
         let magasin: Arc<CredentialStore> = keyring_core::mock::Store::new().unwrap();
         let autre = magasin.clone();
-        (Coffre::avec(move || Ok(magasin.clone())), Coffre::avec(move || Ok(autre.clone())))
+        (Coffre::avec(JETON, move || Ok(magasin.clone())), Coffre::avec(JETON, move || Ok(autre.clone())))
     }
 
     #[test]
@@ -117,7 +120,7 @@ mod tests {
     fn coffre_absent_dit_sans_bloquer_ni_insister() {
         let demandes = Arc::new(Mutex::new(0));
         let compteur = demandes.clone();
-        let coffre = Coffre::avec(move || {
+        let coffre = Coffre::avec(JETON, move || {
             *compteur.lock().unwrap() += 1;
             Err(Error::NoDefaultStore)
         });

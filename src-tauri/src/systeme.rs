@@ -43,3 +43,10 @@ pub fn sans_console(commande: &mut Command) -> &mut Command {
     std::os::windows::process::CommandExt::creation_flags(commande, 0x0800_0000);
     commande
 }
+
+/// Le jeton de GitHub CLI, si l'ordinateur l'a et qu'il est connecté.
+pub fn jeton_de_gh(gh: &std::path::Path) -> Option<String> {
+    let mut commande = Command::new(gh);
+    let lu = sans_console(hors_appimage(commande.args(["auth", "token", "--hostname", "github.com"]))).output().ok()?;
+    String::from_utf8(lu.stdout).ok().filter(|jeton| lu.status.success() && !jeton.trim().is_empty())
+}

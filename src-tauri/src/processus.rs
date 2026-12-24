@@ -142,7 +142,7 @@ pub fn lancer(programme: &Path, journal: &Path) -> io::Result<Child> {
     // Son propre groupe : un Ctrl+C dans le terminal du launcher ne le ferme pas.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut commande, 0);
-    hors_appimage(&mut commande);
+    hors_appimage(&mut commande).env("XENARIS_LAUNCHER", "1"); // l'application peut savoir que ses mises à jour viennent d'ici
     if programme.extension().is_some_and(|e| e == "AppImage") && !fuse() {
         commande.env("APPIMAGE_EXTRACT_AND_RUN", "1");
     }

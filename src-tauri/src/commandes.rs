@@ -1,7 +1,7 @@
 //! Les commandes de l'interface (contrat.ts). Une erreur rendue ici veut dire « refusé, rien n'a commencé » ; ce qui rate ensuite arrive
 //! dans `problem`, avec l'état de l'application.
 
-use crate::contrat::{App, Settings};
+use crate::contrat::{App, Connection, GithubReply, Settings};
 use crate::moteur::Moteur;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -69,7 +69,8 @@ pub async fn settings(app: AppHandle, moteur: Commun<'_>) -> Result<Settings, St
     Ok(Settings {
         auto_update: moteur.mises_a_jour_seules(),
         start_with_computer: app.autolaunch().is_enabled().unwrap_or(false), // le système fait foi, pas un souvenir
-        has_token: moteur.a_un_jeton().await,
+        account: moteur.compte(),
+        catalogue: moteur.depot_du_catalogue().map(str::to_owned),
         folder: moteur.dossier_des_applications().to_string_lossy().into_owned(),
         version: app.package_info().version.to_string(),
     })
@@ -92,4 +93,24 @@ pub async fn save_settings(app: AppHandle, moteur: Commun<'_>, auto_update: Opti
 pub async fn save_token(app: AppHandle, moteur: Commun<'_>, token: String) -> Result<Settings, String> {
     moteur.enregistrer_jeton(token).await?;
     settings(app, moteur).await
+}
+
+#[tauri::command]
+pub async fn connect(moteur: Commun<'_>) -> Result<Connection, String> {
+    moteur.connecter().await
+}
+
+#[tauri::command]
+pub async fn open_github(moteur: Commun<'_>, path: String) -> Result<(), String> {
+    moteur.page_github(&path)
+}
+
+#[tauri::command]
+pub async fn github(moteur: Commun<'_>, method: String, path: String, body: Option<serde_json::Value>) -> Result<GithubReply, String> {
+    moteur.demander_a_github(&method, &path, body).await
+}
+
+#[tauri::command]
+pub async fn reload_catalogue(moteur: Commun<'_>) -> Result<(), String> {
+    moteur.actualiser_catalogue().await
 }

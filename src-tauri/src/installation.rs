@@ -261,6 +261,10 @@ impl Place {
             }
             Format::Zip => archive::extraire(recu, &cible, &archive::BORNES, |_| !*annule.borrow())?,
             Format::Nsis => installateur(recu, &cible)?,
+            Format::Msi => {
+                extraire_msi(recu, &cible)?;
+                return programme_en_profondeur(&cible, noms);
+            }
         }
         programme_principal(&cible, noms)
     }
@@ -341,6 +345,61 @@ fn installateur(recu: &Path, cible: &Path) -> Result<(), Echec> {
     }
 }
 
+/// « /a » : Windows range les fichiers du paquet dans notre dossier, sans rien installer (ni registre, ni raccourci, ni droits d'administrateur).
+/// L'application y tourne comme une version portable, et la version d'avant reste à côté.
+fn extraire_msi(recu: &Path, cible: &Path) -> Result<(), Echec> {
+    let refus =
+        |detail: String| Echec::avec("Windows n’a pas pu ouvrir ce paquet. Réessaie, ou installe l’application à la main depuis la page des versions.", detail);
+    match msiexec(recu, cible) {
+        Ok(fin) if fin.success() => {
+            // Une copie allégée du paquet, laissée à la racine : elle ne sert qu'à une installation en réseau.
+            if let Some(nom) = recu.file_name() {
+                let _ = fs::remove_file(cible.join(nom));
+            }
+            Ok(())
+        }
+        Ok(fin) => Err(refus(fin.to_string())),
+        Err(e) => Err(refus(e.to_string())),
+    }
+}
+
+/// msiexec lit ses guillemets à sa façon : autour de la valeur, pas de « TARGETDIR=… » en entier.
+#[cfg(windows)]
+fn msiexec(recu: &Path, cible: &Path) -> io::Result<std::process::ExitStatus> {
+    use std::os::windows::process::CommandExt;
+    let mut ligne = std::ffi::OsString::from("/a \"");
+    ligne.push(recu);
+    ligne.push("\" /qn TARGETDIR=\"");
+    ligne.push(cible);
+    ligne.push("\"");
+    std::process::Command::new("msiexec").raw_arg(ligne).status()
+}
+
+#[cfg(not(windows))]
+fn msiexec(_: &Path, _: &Path) -> io::Result<std::process::ExitStatus> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Un paquet range le programme sous « LocalAppData/Nom » ou « Program Files/Éditeur/Nom » : le dossier le moins profond qui en a un.
+fn programme_en_profondeur(dossier: &Path, noms: &[&str]) -> Result<String, Echec> {
+    let mut a_voir = vec![String::new()];
+    let mut premier_refus = None;
+    for _ in 0..6 {
+        let mut suivants = Vec::new();
+        for prefixe in a_voir {
+            match programme_principal(&dossier.join(&prefixe), noms) {
+                Ok(programme) => return Ok(prefixe + &programme),
+                Err(refus) => premier_refus = premier_refus.or(Some(refus)),
+            }
+            let sous = fs::read_dir(dossier.join(&prefixe)).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()));
+            suivants.extend(sous.filter_map(|e| Some(format!("{prefixe}{}/", e.file_name().into_string().ok()?))));
+        }
+        suivants.sort();
+        a_voir = suivants;
+    }
+    Err(premier_refus.unwrap_or(Echec::Annule))
+}
+
 /// L'en-tête que NSIS place après son programme, sur une limite de 512 octets.
 fn est_nsis(recu: &Path) -> io::Result<bool> {
     let mut debut = Vec::new();
@@ -406,6 +465,26 @@ fn programme_principal(dossier: &Path, noms: &[&str]) -> Result<String, Echec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ce que laisse un paquet .msi fait par jpackage (FastStage) : le programme est deux dossiers plus bas, à côté de ses outils.
+    #[test]
+    fn programme_d_un_paquet_windows() {
+        let dossier = tempfile::tempdir().unwrap();
+        let poser = |chemin: &str| {
+            let chemin = dossier.path().join(chemin);
+            fs::create_dir_all(chemin.parent().unwrap()).unwrap();
+            fs::write(chemin, b"MZ").unwrap();
+        };
+        assert!(programme_en_profondeur(dossier.path(), &["FastStage"]).is_err());
+        poser("LocalAppData/FastStage-Appli/FastStage.exe");
+        poser("LocalAppData/FastStage-Appli/app/faststage.jar");
+        poser("LocalAppData/FastStage-Appli/runtime/bin/java.exe");
+        poser("LocalAppData/FastStage-Appli/runtime/bin/keytool.exe");
+        assert_eq!(programme_en_profondeur(dossier.path(), &["faststage", "FastStage"]).unwrap(), "LocalAppData/FastStage-Appli/FastStage.exe");
+        poser("Program Files/Deux/un.exe");
+        poser("Program Files/Deux/deux.exe");
+        assert_eq!(programme_en_profondeur(dossier.path(), &["FastStage"]).unwrap(), "LocalAppData/FastStage-Appli/FastStage.exe");
+    }
 
     #[test]
     fn dix_fois_par_seconde_au_plus() {

@@ -1,22 +1,37 @@
-[
-  {
-    "id": "xensecure",
-    "name": "XenSecure",
-    "tagline": "L’état de sécurité de toutes tes applis, et ce qu’il faut corriger",
-    "description": "XenSecure analyse tes projets, explique leurs failles et propose des corrections. Tout tourne sur ton PC, sans Docker.",
-    "kind": "release",
-    "repo": "XenarisSaaS/XenSecure",
-    "icon": "xensecure"
-  },
-  {
-    "id": "xensecure-serveur",
-    "name": "XenSecure Serveur",
-    "tagline": "XenSecure en continu, dans Docker, ouvert depuis ton navigateur",
-    "description": "Le tableau de bord et son moteur de scan, dans deux conteneurs qui restent allumés. Il faut Docker. Désinstaller arrête les conteneurs et garde tes données : elles sont là si tu le réinstalles.",
-    "kind": "docker",
-    "repo": "XenarisSaaS/XenSecure",
-    "url": "http://localhost:3000",
-    "icon": "xensecure-serveur",
-    "restore": ["api", "node", "src/cli/restore-database.ts"]
-  }
-]
+{
+  "connexion": "",
+  "apps": [
+    {
+      "id": "xensecure",
+      "name": "XenSecure",
+      "tagline": "L’état de sécurité de toutes tes applis, et ce qu’il faut corriger",
+      "description": "XenSecure analyse tes projets, explique leurs failles et propose des corrections. Tout tourne sur ton PC, sans Docker.",
+      "kind": "release",
+      "repo": "XenarisSaaS/XenSecure",
+      "icon": "xensecure"
+    },
+    {
+      "id": "faststage",
+      "name": "FastStage",
+      "tagline": "Tes candidatures de stage, envoyées et suivies",
+      "description": "FastStage envoie tes candidatures par mail, relance les entreprises et suit leurs réponses. Tout reste sur ton ordinateur.",
+      "kind": "release",
+      "repo": "xXxenarisXx/FastStage"
+    },
+    {
+      "id": "xensecure-serveur",
+      "name": "XenSecure Serveur",
+      "tagline": "XenSecure en continu, dans Docker, ouvert depuis ton navigateur",
+      "description": "Le tableau de bord et son moteur de scan, dans deux conteneurs qui restent allumés. Il faut Docker. Désinstaller arrête les conteneurs et garde tes données : elles sont là si tu le réinstalles.",
+      "kind": "docker",
+      "repo": "XenarisSaaS/XenSecure",
+      "url": "http://localhost:3000",
+      "icon": "xensecure-serveur",
+      "restore": [
+        "api",
+        "node",
+        "src/cli/restore-database.ts"
+      ]
+    }
+  ]
+}

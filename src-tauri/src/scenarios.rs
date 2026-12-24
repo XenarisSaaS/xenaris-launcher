@@ -67,6 +67,9 @@ impl Monde {
             if publie.prive && !demande.contains(&format!("authorization: bearer {}", JETON.to_lowercase())) {
                 return reponse(vers, "404 Not Found", "", b"{}");
             }
+            if chemin == "/user" {
+                return reponse(vers, "200 OK", "", br#"{"login":"gabin"}"#);
+            }
             let etag = format!("\"{}\"", publie.tag);
             match chemin.strip_prefix("/repos/XenarisSaaS/XenSecure") {
                 Some("/releases/latest") if publie.tag.is_empty() => reponse(vers, "404 Not Found", "", b"{}"),
@@ -88,8 +91,7 @@ impl Monde {
                 _ => reponse(vers, "404 Not Found", "", b"{}"),
             }
         });
-        let magasin: Arc<keyring_core::CredentialStore> = keyring_core::mock::Store::new().unwrap();
-        let coffre = Arc::new(Coffre::avec(move || Ok(magasin.clone())));
+        let coffre = coffre_en_memoire(crate::coffre::JETON);
         Self { dossier: tempfile::tempdir().unwrap(), api, stockage, publie, etats: Arc::default(), visites: Arc::default(), coffre }
     }
 
@@ -161,13 +163,30 @@ fn ouvrir(
     prevenir: Box<dyn Fn(Evenement) + Send + Sync>,
     navigateur: Box<dyn Fn(&str) + Send + Sync>,
 ) -> Arc<Moteur> {
+    Moteur::ouvrir(donnees.to_owned(), dehors(donnees, api, coffre, prevenir, navigateur)).unwrap()
+}
+
+pub fn coffre_en_memoire(compte: &'static str) -> Arc<Coffre> {
+    let magasin: Arc<keyring_core::CredentialStore> = keyring_core::mock::Store::new().unwrap();
+    Arc::new(Coffre::avec(compte, move || Ok(magasin.clone())))
+}
+
+pub fn dehors(
+    donnees: &Path,
+    api: &str,
+    coffre: Arc<Coffre>,
+    prevenir: Box<dyn Fn(Evenement) + Send + Sync>,
+    navigateur: Box<dyn Fn(&str) + Send + Sync>,
+) -> Dehors {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let docker = Docker { programme: donnees.with_file_name("docker") };
     // De vrais conteneurs mettent plus de temps qu'un script à répondre.
     let reponse = Duration::from_secs(if std::env::var_os("COMPOSE_ESSAI").is_some() { 120 } else { 3 });
     let essai = Duration::from_millis(400);
-    Moteur::ouvrir(donnees.to_owned(), Dehors { api: api.parse().unwrap(), coffre, docker, navigateur, prevenir, essai, reponse }).unwrap()
+    let (gh, suite) = (donnees.with_file_name("gh"), coffre_en_memoire(crate::coffre::SUITE));
+    let (site, api) = (api.parse().unwrap(), api.parse().unwrap());
+    Dehors { api, site, coffre, suite, catalogue: None, gh, docker, navigateur, prevenir, essai, reponse }
 }
 
 pub fn etat(moteur: &Moteur, id: &str) -> AppState {
@@ -448,7 +467,7 @@ fn launcher_ferme_puis_rouvert() {
 #[ignore = "lancé par les tests de coupure"]
 fn programme_coupe() {
     let Ok(donnees) = std::env::var("DONNEES") else { return };
-    let coffre = Arc::new(Coffre::avec(|| Err(keyring_core::Error::NoDefaultStore)));
+    let coffre = Arc::new(Coffre::avec(crate::coffre::JETON, || Err(keyring_core::Error::NoDefaultStore)));
     let moteur = ouvrir(Path::new(&donnees), &std::env::var("API").unwrap(), coffre, Box::new(|_| {}), Box::new(|_| {}));
     let id = &std::env::var("ID").unwrap();
     if id == SERVEUR {
@@ -546,7 +565,7 @@ fn le_jeton_ne_part_que_vers_l_api() {
     monde.publie.lock().unwrap().prive = true;
     let moteur = monde.moteur();
     block_on(moteur.chercher()).unwrap();
-    assert!(etat(&moteur, APP).problem.unwrap().message.contains("privé"));
+    assert!(etat(&moteur, APP).problem.unwrap().message.contains("Connecte-toi"));
 
     block_on(moteur.enregistrer_jeton(format!(" {JETON}\n"))).unwrap();
     attendre(|| etat(&moteur, APP).latest.is_some());
@@ -583,9 +602,10 @@ fn rien_de_neuf_ne_coute_rien() {
     let moteur = monde.moteur();
     block_on(moteur.chercher()).unwrap();
     // Le catalogue a deux applications de ce dépôt : une seule demande.
-    assert_eq!(monde.api.recues.lock().unwrap().len(), 1);
+    let demandes = || monde.api.recues.lock().unwrap().iter().filter(|d| d.contains("/XenSecure/")).cloned().collect::<Vec<_>>();
+    assert_eq!(demandes().len(), 1);
     block_on(monde.moteur().chercher()).unwrap();
-    let recues = monde.api.recues.lock().unwrap().clone();
+    let recues = demandes();
     assert!(!recues[0].contains("if-none-match") && recues[1].contains("if-none-match: \"v1.0.0\""));
 
     // Rouvert hors ligne, la bibliothèque sait encore ce qu'elle savait, et ne se plaint que si on le lui demande.
@@ -604,11 +624,11 @@ fn reponses_de_github_traduites() {
     let dans_dix_minutes = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + 590;
     let limite = format!("X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {dans_dix_minutes}\r\n");
     let cas = [
-        ("401 Unauthorized", String::new(), "{}", "n’accepte plus ton jeton"),
+        ("401 Unauthorized", String::new(), "{}", "Reconnecte-toi"),
         ("403 Forbidden", limite, "{}", "Réessaie dans 10 min"),
         ("429 Too Many Requests", "Retry-After: 61\r\n".into(), "{}", "Réessaie dans 2 min"),
-        ("403 Forbidden", "X-RateLimit-Remaining: 40\r\n".into(), "{}", "privé"),
-        ("404 Not Found", String::new(), "{}", "privé ou n’existe pas"),
+        ("403 Forbidden", "X-RateLimit-Remaining: 40\r\n".into(), "{}", "Connecte-toi"),
+        ("404 Not Found", String::new(), "{}", "personnes invitées, ou introuvable"),
         ("500 Internal Server Error", String::new(), "{}", "de travers"),
         ("200 OK", String::new(), "<html>portail wifi</html>", "de travers"),
         ("302 Found", "Location: file:///etc/passwd\r\n".into(), "", "de travers"),
@@ -616,7 +636,7 @@ fn reponses_de_github_traduites() {
     for (code, en_tetes, corps, attendu) in cas {
         let serveur = Serveur::new(move |_, vers| reponse(vers, code, &en_tetes, corps.as_bytes()));
         let dossier = tempfile::tempdir().unwrap();
-        let coffre = Arc::new(Coffre::avec(|| Err(keyring_core::Error::NoDefaultStore)));
+        let coffre = Arc::new(Coffre::avec(crate::coffre::JETON, || Err(keyring_core::Error::NoDefaultStore)));
         let moteur = ouvrir(&dossier.path().join("donnees"), &serveur.adresse, coffre, Box::new(|_| {}), Box::new(|_| {}));
         moteur.installer(APP).unwrap();
         let message = fini(&moteur, APP).problem.unwrap().message;
@@ -652,7 +672,7 @@ fn ajouter_et_retirer() {
     let monde = Monde::new();
     monde.publier("v1.0.0", BONNE);
     let moteur = monde.moteur();
-    assert!(block_on(moteur.ajouter("https://github.com/inconnu/projet")).unwrap_err().contains("privé"));
+    assert!(block_on(moteur.ajouter("https://github.com/inconnu/projet")).unwrap_err().contains("introuvable"));
     assert!(block_on(moteur.ajouter("javascript:alert(1)")).is_err());
     assert!(block_on(moteur.ajouter("https://github.com/XenarisSaaS/XenSecure")).unwrap_err().contains("déjà"));
     let site = block_on(moteur.ajouter("http://192.168.1.10:8123/accueil")).unwrap();
@@ -666,7 +686,7 @@ fn ajouter_et_retirer() {
     relu.retirer(&site.info.id).unwrap();
     assert!(relu.retirer(&site.info.id).is_err());
     assert!(relu.retirer(APP).unwrap_err().contains("catalogue"));
-    assert_eq!(monde.moteur().liste().len(), 2);
+    assert_eq!(monde.moteur().liste().len(), 3);
 
     for inconnu in ["", "..", "../xensecure", "xensecure/../x", "XENSECURE"] {
         assert!(relu.installer(inconnu).is_err() && relu.annuler(inconnu).is_err() && relu.page(inconnu).is_err() && relu.retirer(inconnu).is_err());

@@ -1,6 +1,9 @@
 /// Commandes déclarées : chacune est fermée tant qu'un fichier de capabilities/ ne l'ouvre pas.
-const COMMANDES: &[&str] =
-    &["list", "refresh", "install", "update", "cancel", "open", "stop", "uninstall", "add", "remove", "settings", "save_settings", "save_token", "open_page"];
+#[rustfmt::skip]
+const COMMANDES: &[&str] = &[
+    "list", "refresh", "install", "update", "cancel", "open", "stop", "uninstall", "add", "remove", "open_page",
+    "settings", "save_settings", "save_token", "connect", "open_github", "github", "reload_catalogue",
+];
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {

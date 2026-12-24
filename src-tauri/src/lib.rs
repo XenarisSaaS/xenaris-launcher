@@ -120,13 +120,18 @@ fn creer_moteur(app: &AppHandle) -> Result<Arc<Moteur>, Box<dyn std::error::Erro
     let interface = app.clone();
     let dehors = Dehors {
         api: github::API.parse()?,
-        coffre: Arc::new(coffre::Coffre::du_systeme()),
+        site: github::SITE.parse()?,
+        coffre: Arc::new(coffre::Coffre::du_systeme(coffre::JETON)),
+        suite: Arc::new(coffre::Coffre::du_systeme(coffre::SUITE)),
+        catalogue: soi::DEPOT.map(str::to_owned),
+        gh: "gh".into(),
         docker: docker::Docker { programme: "docker".into() },
         navigateur: Box::new(systeme::ouvrir),
         prevenir: Box::new(move |evenement| {
             let _ = match evenement {
                 Evenement::Etat(etat) => interface.emit(contrat::APP_STATE, etat),
                 Evenement::Liste => interface.emit(contrat::APPS, ()),
+                Evenement::Compte(echec) => interface.emit(contrat::ACCOUNT, echec),
             };
         }),
         essai: Duration::from_secs(10),
@@ -166,6 +171,10 @@ pub fn run() {
             commandes::save_settings,
             commandes::save_token,
             commandes::open_page,
+            commandes::connect,
+            commandes::open_github,
+            commandes::github,
+            commandes::reload_catalogue,
         ])
         .setup(|app| {
             let app = app.handle().clone();
