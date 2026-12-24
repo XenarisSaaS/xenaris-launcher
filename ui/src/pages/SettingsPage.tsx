@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } fro
 import type { Settings } from '../contrat.ts';
 import { useLaunched, useLauncher } from '../app/launcher.ts';
 import { buttonClass, inputClass } from '../lib/classes.ts';
+import { mobile } from '../pont.ts';
 import { FieldError, Section, Spinner, Toggle } from '../ui/Form.tsx';
 import { Broken, Skeleton, Waiting } from '../ui/States.tsx';
 
@@ -49,28 +50,36 @@ function Loaded({ settings }: { settings: Settings }) {
       <Section title="Fonctionnement">
         <Toggle
           label="Mises à jour automatiques"
-          hint="Une nouvelle version s’installe seule, dès que l’application est fermée. Un serveur Docker redémarre quelques secondes."
+          hint={
+            mobile
+              ? 'Une nouvelle version s’installe seule quand Android le permet, en Wi-Fi. Sinon, elle t’attend dans la bibliothèque.'
+              : 'Une nouvelle version s’installe seule, dès que l’application est fermée. Un serveur Docker redémarre quelques secondes.'
+          }
           checked={settings.autoUpdate}
           onChange={(autoUpdate) => launcher.saveSettings({ autoUpdate })}
         />
-        <Toggle
-          label="Démarrer avec l’ordinateur"
-          hint="Le launcher s’ouvre avec ta session : tes applications sont à jour quand tu arrives."
-          checked={settings.startWithComputer}
-          onChange={(startWithComputer) => launcher.saveSettings({ startWithComputer })}
-        />
+        {!mobile && (
+          <Toggle
+            label="Démarrer avec l’ordinateur"
+            hint="Le launcher s’ouvre avec ta session : tes applications sont à jour quand tu arrives."
+            checked={settings.startWithComputer}
+            onChange={(startWithComputer) => launcher.saveSettings({ startWithComputer })}
+          />
+        )}
       </Section>
 
       <Section title="Compte GitHub">
         <AccountCard account={settings.account} />
       </Section>
 
-      <Section title="Sur cet ordinateur">
+      <Section title={mobile ? 'Sur ce téléphone' : 'Sur cet ordinateur'}>
         <dl className="divide-y divide-line text-[15px]">
-          <div className="flex flex-wrap justify-between gap-x-6 gap-y-1 px-5 py-4">
-            <dt className="text-ink-2">Dossier des applications</dt>
-            <dd className="min-w-0 font-medium wrap-anywhere select-text">{settings.folder}</dd>
-          </div>
+          {!mobile && (
+            <div className="flex flex-wrap justify-between gap-x-6 gap-y-1 px-5 py-4">
+              <dt className="text-ink-2">Dossier des applications</dt>
+              <dd className="min-w-0 font-medium wrap-anywhere select-text">{settings.folder}</dd>
+            </div>
+          )}
           <div className="flex flex-wrap justify-between gap-x-6 gap-y-1 px-5 py-4">
             <dt className="text-ink-2">Version du launcher</dt>
             <dd className="font-medium select-text">{settings.version}</dd>

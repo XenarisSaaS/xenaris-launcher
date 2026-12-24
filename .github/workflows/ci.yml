@@ -48,3 +48,6 @@ jobs:
       - run: npm ci --prefix ui
       # La même commande que sur ton PC : types, lint, tests et construction de l'interface, puis mise en forme, clippy et tests de la coquille.
       - run: npm run verifier
+      # Les essais de la coquille Android, puis un APK signé avec une clé d'essai.
+      - if: runner.os == 'Linux'
+        run: npm run verifier:android

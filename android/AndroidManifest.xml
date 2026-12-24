@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Le numéro de version vient de construire.sh. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="fr.xenaris.launcher">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+
+    <!-- GitHub -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Savoir qu'on est hors ligne, et ne pas télécharger de mise à jour sur les données mobiles -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Installer (l'utilisateur doit l'autoriser), désinstaller (il confirme), et mettre à jour sans rien lui demander depuis Android 12 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Savoir si une application de la bibliothèque est installée, même par quelqu'un d'autre. Leurs noms ne sont connus qu'à la lecture de
+         leur APK : impossible de les écrire ici d'avance. Pont.paquets ne regarde que celles-là. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <!-- enableOnBackInvokedCallback : le bouton retour passe par Principale.onBackPressed, même sur Android 16. -->
+    <application
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
+        android:icon="@mipmap/icone"
+        android:label="@string/nom"
+        android:theme="@style/Launcher"
+        android:usesCleartextTraffic="false">
+        <!-- Clair ou sombre, taille du texte, langue : Android recrée l'écran, qui revient à la même page. Le reste ne coupe pas un téléchargement. -->
+        <activity
+            android:name=".Principale"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|touchscreen"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <receiver android:name=".Installateur$Reception" android:exported="false" />
+    </application>
+</manifest>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Avant Android 8.1, les boutons de la barre du bas sont toujours blancs : elle reste noire. -->
+<resources>
+    <style name="Launcher" parent="@style/Barres">
+        <item name="android:navigationBarColor">@color/fond</item>
+        <item name="android:windowLightNavigationBar">@bool/clair</item>
+    </style>
+</resources>

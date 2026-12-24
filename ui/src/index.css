@@ -266,6 +266,15 @@
   .switch-thumb {
     transition: transform 260ms var(--ease-settle);
   }
+
+  /* Au doigt : rien de plus petit que 44 px. */
+  @media (pointer: coarse) {
+    .pressable,
+    .sidebar-material :is(a, button) {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+  }
 }
 
 /* Fenêtres : elles se posent comme une alerte iOS (légère contraction), et repartent par le même chemin. */

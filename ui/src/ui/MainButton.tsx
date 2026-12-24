@@ -19,7 +19,7 @@ export function MainButton({ app, small = false, className = '', ref }: { app: A
   const done = sent ? undefined : progressOf(app.state);
   const { progress } = app.state;
 
-  const size = small ? 'h-9 min-w-30 px-4 text-[14px]' : 'h-14 w-full px-5 text-[16px] sm:px-7 sm:text-[17px]';
+  const size = small ? 'h-9 min-w-30 px-4 text-[14px] pointer-coarse:h-11' : 'h-14 w-full px-5 text-[16px] sm:px-7 sm:text-[17px]';
   const percent = done === undefined ? '' : `${done}\u00a0%`;
 
   return (
