@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
-import type { App, Settings } from '../contrat.ts';
+import type { App, Commands, Connection, Settings } from '../contrat.ts';
 import type { Bridge } from '../pont.ts';
 import type { Gesture } from '../lib/action.ts';
 import { emptyLibrary, reduce, type Library, type LibraryEvent } from '../lib/library.ts';
@@ -11,6 +11,8 @@ export interface State {
   broken?: string;
   /** Recherche de nouvelles versions : en cours, réussie, ou la phrase du refus */
   refresh?: 'busy' | 'done' | { error: string };
+  /** Connexion à GitHub en cours : la demande, puis ce qu'il faut faire sur GitHub, ou la phrase du refus */
+  connection?: 'busy' | Connection | { error: string };
 }
 
 const SEEN = 'xenaris.versions-vues';
@@ -51,7 +53,7 @@ export function createLauncher(bridge: Bridge) {
     try {
       // Écouter d'abord : un changement survenu pendant la lecture de la liste n'est pas perdu.
       if (!listening) {
-        await bridge.listen({ state: (next) => tell({ type: 'state', state: next, at: performance.now() }), apps: () => void load() });
+        await bridge.listen({ state: (next) => tell({ type: 'state', state: next, at: performance.now() }), apps: () => void load(), account });
         listening = true;
       }
       tell({ type: 'asked-list' });
@@ -80,6 +82,11 @@ export function createLauncher(bridge: Bridge) {
   };
 
   const change = async (request: Promise<Settings>) => set({ settings: await request });
+  const account = (refusal?: string) => {
+    if (refusal) set({ connection: { error: refusal } });
+    // Le compte et la fin de l'attente arrivent ensemble à l'écran.
+    else void change(bridge.call('settings')).then(() => state.settings?.account && set({ connection: undefined }), () => {});
+  };
 
   return {
     snapshot: () => state,
@@ -123,7 +130,25 @@ export function createLauncher(bridge: Bridge) {
       return true;
     },
     saveSettings: (patch: { autoUpdate?: boolean; startWithComputer?: boolean }) => change(bridge.call('save_settings', patch)),
-    saveToken: (token: string) => change(bridge.call('save_token', { token })),
+    saveToken: async (token: string) => {
+      await change(bridge.call('save_token', { token }));
+      set({ connection: undefined });
+    },
+    connect: async () => {
+      set({ connection: 'busy' });
+      try {
+        const connection = await bridge.call('connect');
+        if (!connection.page) await change(bridge.call('settings'));
+        set({ connection: connection.page ? connection : undefined });
+      } catch (error) {
+        set({ connection: { error: messageOf(error) } });
+      }
+    },
+    /** Le code n'est plus affiché ; tapé quand même sur GitHub, il connecte. */
+    closeConnection: () => set({ connection: undefined }),
+    openGithub: (path: string) => void bridge.call('open_github', { path }).catch(() => {}),
+    github: (request: Commands['github']['args']) => bridge.call('github', request),
+    reloadCatalogue: () => bridge.call('reload_catalogue'),
     loadSettings: () => change(bridge.call('settings')),
   };
 }

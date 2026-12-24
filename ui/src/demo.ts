@@ -3,6 +3,7 @@
  * L'adresse choisit la scène : ?scene=premier (rien d'installé), vide, panne (liste illisible), lent.
  */
 import type { App, AppInfo, AppState, Commands, Phase, Settings } from './contrat.ts';
+import { demoGithub } from './demo-github.ts';
 import type { Bridge } from './pont.ts';
 
 const MB = 1_000_000;
@@ -99,7 +100,7 @@ export function demo(): Bridge {
     apps = apps.filter(({ info }) => !info.added);
     for (const { state } of apps) Object.assign(state, { status: 'absent', installed: undefined });
   }
-  let settings: Settings = { autoUpdate: true, startWithComputer: false, hasToken: false, folder: '~/.local/share/xenaris-launcher/apps', version: '0.1.0, démonstration' };
+  let settings: Settings = { autoUpdate: true, startWithComputer: false, account: scene === 'premier' ? undefined : { login: 'gabin', admin: true }, catalogue: 'XenarisSaaS/xenaris-launcher', folder: '~/.local/share/xenaris-launcher/apps', version: '0.1.0, démonstration' };
   let on: Parameters<Bridge['listen']>[0] | undefined;
   /** Travaux en cours : annuler retire l'identifiant, le travail s'arrête au pas suivant */
   const jobs = new Set<string>();
@@ -193,7 +194,7 @@ export function demo(): Bridge {
       const [owner, name] = url.pathname.split('/').filter(Boolean);
       const github = url.hostname === 'github.com';
       if (github && !name) throw new Error('Il manque le nom du projet : github.com/nom/projet.');
-      if (github && /prive|private/i.test(name ?? '')) throw new Error('Dépôt introuvable. S’il est privé, enregistre d’abord un jeton GitHub dans les réglages.');
+      if (github && /prive|private/i.test(name ?? '')) throw new Error('Réservée aux personnes invitées, ou introuvable. Connecte-toi à GitHub dans les réglages, avec un compte qui y a accès.');
       const repo = github ? `${owner}/${name}` : undefined;
       const id = (repo ?? url.host).toLowerCase().replaceAll(/[^a-z0-9]+/g, '-');
       if (apps.some((a) => a.info.id === id || (repo && a.info.repo?.toLowerCase() === repo.toLowerCase()))) throw new Error('Cette application est déjà dans ta bibliothèque.');
@@ -215,9 +216,24 @@ export function demo(): Bridge {
     save_token: async ({ token }) => {
       await wait(500);
       if (token && !/^(gh[a-z]_|github_pat_)/.test(token)) throw new Error('GitHub refuse ce jeton. Vérifie que tu l’as copié en entier.');
-      return (settings = { ...settings, hasToken: Boolean(token) });
+      return (settings = { ...settings, account: token ? { login: 'gabin', admin: true } : undefined });
     },
     open_page: async ({ id }) => void find(id),
+    // Le code est tapé tout seul, trois secondes plus tard.
+    connect: async () => {
+      await wait(400);
+      setTimeout(() => {
+        settings = { ...settings, account: { login: 'gabin', admin: true } };
+        on?.account();
+      }, 3000);
+      return { code: 'ABCD-1234', page: 'login/device' };
+    },
+    open_github: async () => {},
+    github: async (request) => {
+      await wait(500);
+      return demoGithub(request);
+    },
+    reload_catalogue: () => wait(300),
   };
 
   return {

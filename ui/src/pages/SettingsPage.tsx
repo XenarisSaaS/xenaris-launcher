@@ -61,8 +61,8 @@ function Loaded({ settings }: { settings: Settings }) {
         />
       </Section>
 
-      <Section title="GitHub">
-        <Token saved={settings.hasToken} />
+      <Section title="Compte GitHub">
+        <AccountCard account={settings.account} />
       </Section>
 
       <Section title="Sur cet ordinateur">
@@ -81,101 +81,144 @@ function Loaded({ settings }: { settings: Settings }) {
   );
 }
 
-/** Le jeton GitHub : il s'écrit, se remplace et s'oublie, mais ne se relit jamais. Sa valeur ne passe pas par l'état de React. */
-function Token({ saved }: { saved: boolean }) {
+/** Le compte GitHub : se connecter, voir qui l'est, se déconnecter. */
+function AccountCard({ account }: { account: Settings['account'] }) {
+  const launcher = useLauncher();
+  const connection = useLaunched((s) => s.connection);
+  const [error, setError] = useState<string>();
+  const step = typeof connection === 'object' ? connection : {};
+  const refusal = 'error' in step ? step.error : error;
+
+  if (account) {
+    const leave = () => launcher.saveToken('').then(() => setError(undefined), (reason: Error) => setError(reason.message));
+    return (
+      <div className="px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 text-[15px] font-medium">
+              <span className="size-2 shrink-0 rounded-full bg-good" aria-hidden />
+              <span className="truncate">{account.login}</span>
+            </p>
+            <p className="mt-0.5 text-[13px] leading-snug text-ink-2">
+              {account.admin ? 'Administrateur : tu ajoutes, modifies et retires les applications pour tout le monde.' : 'Connecté : les applications où tu es invité s’installent.'}
+            </p>
+          </div>
+          <button type="button" onClick={() => void leave()} className={buttonClass('ghost')}>
+            Se déconnecter
+          </button>
+        </div>
+        <FieldError id="account-error">{refusal}</FieldError>
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-5 py-4">
+      <p className="max-w-[60ch] text-[13px] leading-snug text-pretty text-ink-2">
+        Connecte-toi pour installer les applications réservées aux invités. La connexion reste dans le coffre de ton système et ne part que vers GitHub.
+      </p>
+      {'code' in step && step.code && step.page ? (
+        <Code code={step.code} page={step.page} />
+      ) : 'page' in step && step.page ? (
+        <Token page={step.page} />
+      ) : (
+        <>
+          <button type="button" onClick={() => connection !== 'busy' && void launcher.connect()} aria-disabled={connection === 'busy'} className={buttonClass('primary', 'mt-3.5 h-11 px-5 text-[15px]')}>
+            {connection === 'busy' && <Spinner />}
+            Se connecter avec GitHub
+          </button>
+          <FieldError id="account-error">{refusal}</FieldError>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Le code à taper sur GitHub. La suite arrive toute seule. */
+function Code({ code, page }: { code: string; page: string }) {
+  const launcher = useLauncher();
+  const open = () => {
+    // Le presse-papiers peut être refusé : le code reste à l'écran.
+    void navigator.clipboard?.writeText(code).catch(() => {});
+    launcher.openGithub(page);
+  };
+  return (
+    <div className="mt-4">
+      <p className="text-[15px]">Tape ce code sur GitHub :</p>
+      <p className="num mt-1.5 text-[34px] leading-none font-semibold tracking-[0.06em] select-text">{code}</p>
+      <div className="mt-4 flex flex-wrap items-center gap-2.5">
+        <button type="button" onClick={open} className={buttonClass('primary', 'h-11 px-5 text-[15px]')}>
+          Copier et ouvrir GitHub
+        </button>
+        <button type="button" onClick={launcher.closeConnection} className={buttonClass('secondary', 'h-11 px-5 text-[15px]')}>
+          Annuler
+        </button>
+        <span role="status" className="flex items-center gap-2 text-[13px] text-ink-2">
+          <Spinner className="size-3.5" />
+          En attente de GitHub
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** Un jeton à créer puis à coller. Il s'écrit et s'oublie, mais ne se relit jamais : sa valeur ne passe pas par l'état de React. */
+function Token({ page }: { page: string }) {
   const launcher = useLauncher();
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const change = useRef<HTMLButtonElement>(null);
-  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const open = editing || !saved;
 
-  const send = async (token: string) => {
+  const refuse = (message: string) => {
+    setError(message);
+    input.current?.focus();
+  };
+  const submit = async (e: SubmitEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const token = input.current?.value.trim() ?? '';
+    if (!token) return refuse('Colle le jeton avant de te connecter.');
     setBusy(true);
     setError(undefined);
     try {
       await launcher.saveToken(token);
-      if (input.current) input.current.value = '';
-      setEditing(false);
-      // Le champ disparaît : le focus passe à ce qui le remplace.
-      requestAnimationFrame(() => (token ? change : input).current?.focus());
     } catch (reason) {
-      setError((reason as Error).message);
-      input.current?.focus();
+      refuse((reason as Error).message);
     }
     setBusy(false);
   };
 
-  const submit = (e: SubmitEvent) => {
-    e.preventDefault();
-    if (busy) return;
-    const token = input.current?.value.trim() ?? '';
-    if (token) void send(token);
-    else {
-      setError('Colle un jeton avant d’enregistrer.');
-      input.current?.focus();
-    }
-  };
-
   return (
-    <div className="px-5 py-4">
-      <h3 className="text-[15px] font-medium">Jeton d’accès</h3>
-      <p id={`${id}-hint`} className="mt-0.5 max-w-[60ch] text-[13px] leading-snug text-pretty text-ink-2">
-        Il sert à télécharger les applications de tes dépôts privés. Il reste dans le coffre de ton système et ne part que vers GitHub.
+    <form onSubmit={(e) => void submit(e)} noValidate className="mt-4">
+      <p className="text-[15px]">
+        <button type="button" onClick={() => launcher.openGithub(page)} className="font-medium underline decoration-line underline-offset-4 hover:decoration-ink">
+          Crée un jeton sur GitHub
+        </button>
+        , puis colle-le ici :
       </p>
-      {open ? (
-        <form onSubmit={submit} noValidate className="mt-3.5">
-          <div className="flex flex-wrap gap-2.5">
-            <input
-              ref={input}
-              type="password"
-              aria-label="Jeton GitHub"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="github_pat_…"
-              aria-invalid={error ? true : undefined}
-              aria-describedby={`${id}-hint ${id}-error`}
-              onChange={() => error && setError(undefined)}
-              className={`flex-1 basis-56 ${inputClass(error)}`}
-            />
-            <button type="submit" aria-disabled={busy} className={buttonClass('primary', 'h-11 px-5 text-[15px]')}>
-              {busy && <Spinner />}
-              Enregistrer
-            </button>
-            {editing && (
-              <button type="button" onClick={() => setEditing(false)} className={buttonClass('secondary', 'h-11 px-5 text-[15px]')}>
-                Annuler
-              </button>
-            )}
-          </div>
-        </form>
-      ) : (
-        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-[14px]">
-            <span className="size-2 rounded-full bg-good" aria-hidden />
-            Un jeton est enregistré
-          </p>
-          <div className="flex gap-2">
-            <button
-              ref={change}
-              type="button"
-              onClick={() => {
-                setEditing(true);
-                requestAnimationFrame(() => input.current?.focus());
-              }}
-              className={buttonClass('secondary')}
-            >
-              Remplacer
-            </button>
-            <button type="button" aria-disabled={busy} onClick={() => !busy && void send('')} className={buttonClass('ghost')}>
-              Oublier
-            </button>
-          </div>
-        </div>
-      )}
+      <div className="mt-3 flex flex-wrap gap-2.5">
+        <input
+          ref={input}
+          type="password"
+          aria-label="Jeton GitHub"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="ghp_…"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={`${id}-error`}
+          onChange={() => error && setError(undefined)}
+          className={`flex-1 basis-56 ${inputClass(error)}`}
+        />
+        <button type="submit" aria-disabled={busy} className={buttonClass('primary', 'h-11 px-5 text-[15px]')}>
+          {busy && <Spinner />}
+          Se connecter
+        </button>
+        <button type="button" onClick={launcher.closeConnection} className={buttonClass('secondary', 'h-11 px-5 text-[15px]')}>
+          Annuler
+        </button>
+      </div>
       <FieldError id={`${id}-error`}>{error}</FieldError>
-    </div>
+    </form>
   );
 }
