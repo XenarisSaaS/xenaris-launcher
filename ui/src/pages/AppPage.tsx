@@ -142,7 +142,7 @@ function AppMenu({ app }: { app: App }) {
   const [asking, setAsking] = useState(false);
 
   const items: MenuItem[] = [];
-  if (state.status === 'ready' && state.updatable) items.push({ label: 'Ouvrir sans mettre à jour', icon: <Play className="size-4" />, onSelect: () => launcher.run('open', info.id) });
+  if (state.updatable && (state.status === 'ready' || (state.status === 'running' && info.kind === 'docker'))) items.push({ label: 'Ouvrir sans mettre à jour', icon: <Play className="size-4" />, onSelect: () => launcher.run('open', info.id) });
   if (info.repo) items.push({ label: 'Page des versions', icon: <ExternalLink className="size-4" />, onSelect: () => launcher.run('open_page', info.id) });
   if (info.kind !== 'web') items.push({ label: 'Chercher une mise à jour', icon: <RefreshCw className="size-4" />, onSelect: () => void launcher.refresh() });
   if (canUninstall(app))
@@ -161,7 +161,11 @@ function AppMenu({ app }: { app: App }) {
         onClose={() => setAsking(false)}
         onConfirm={() => launcher.run('uninstall', info.id)}
         title={`Désinstaller ${info.name} ?`}
-        message="Elle est retirée de cet ordinateur. Elle reste dans ta bibliothèque : tu pourras la réinstaller d’un clic."
+        message={
+          info.kind === 'docker'
+            ? 'Ses conteneurs sont arrêtés et retirés. Tes données sont gardées dans Docker : tu les retrouveras en la réinstallant.'
+            : 'Elle est retirée de cet ordinateur. Elle reste dans ta bibliothèque : tu pourras la réinstaller d’un clic.'
+        }
         confirm="Désinstaller"
       />
     </>

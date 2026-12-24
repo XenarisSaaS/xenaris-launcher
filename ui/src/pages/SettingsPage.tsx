@@ -49,7 +49,7 @@ function Loaded({ settings }: { settings: Settings }) {
       <Section title="Fonctionnement">
         <Toggle
           label="Mises à jour automatiques"
-          hint="Une nouvelle version s’installe seule, jamais pendant que l’application tourne."
+          hint="Une nouvelle version s’installe seule, dès que l’application est fermée. Un serveur Docker redémarre quelques secondes."
           checked={settings.autoUpdate}
           onChange={(autoUpdate) => launcher.saveSettings({ autoUpdate })}
         />

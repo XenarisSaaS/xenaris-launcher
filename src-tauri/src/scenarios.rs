@@ -1,5 +1,5 @@
 use super::*;
-use crate::essais::{Serveur, attendre, reponse, script, sha256};
+use crate::essais::{Serveur, attendre, reponse, sha256};
 use serde_json::json;
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::async_runtime::block_on;
 
 const APP: &str = "xensecure";
-const SERVEUR: &str = "xensecure-serveur";
+pub const SERVEUR: &str = "xensecure-serveur";
 const JETON: &str = "github_pat_0123456789abcdefSECRET";
 /// Reste ouverte. Le commentaire change la taille et l'empreinte d'une version à l'autre.
 const BONNE: &str = "#!/bin/sh\n# version bonne\nexec sleep 60\n";
@@ -17,9 +17,9 @@ const CASSEE: &str = "#!/bin/sh\necho 'bibliothèque introuvable' >&2\nexit 3\n"
 
 /// Ce que publie le faux dépôt.
 #[derive(Clone, Default)]
-struct Publie {
-    tag: String,
-    fichiers: Vec<(String, Vec<u8>)>,
+pub struct Publie {
+    pub tag: String,
+    pub fichiers: Vec<(String, Vec<u8>)>,
     /// Remplace l'empreinte annoncée ; vide : aucune.
     empreinte: Option<String>,
     /// Ce que le stockage envoie à la place du vrai contenu.
@@ -30,13 +30,13 @@ struct Publie {
     prive: bool,
 }
 
-struct Monde {
-    dossier: tempfile::TempDir,
+pub struct Monde {
+    pub dossier: tempfile::TempDir,
     api: Serveur,
     stockage: Serveur,
-    publie: Arc<Mutex<Publie>>,
-    etats: Arc<Mutex<Vec<AppState>>>,
-    visites: Arc<Mutex<Vec<String>>>,
+    pub publie: Arc<Mutex<Publie>>,
+    pub etats: Arc<Mutex<Vec<AppState>>>,
+    pub visites: Arc<Mutex<Vec<String>>>,
     coffre: Arc<Coffre>,
 }
 
@@ -45,7 +45,7 @@ fn appimage() -> String {
 }
 
 impl Monde {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let publie = Arc::new(Mutex::new(Publie::default()));
         let source = publie.clone();
         let stockage = Serveur::new(move |demande, vers| {
@@ -93,16 +93,16 @@ impl Monde {
         Self { dossier: tempfile::tempdir().unwrap(), api, stockage, publie, etats: Arc::default(), visites: Arc::default(), coffre }
     }
 
-    fn publier(&self, tag: &str, contenu: &str) {
+    pub fn publier(&self, tag: &str, contenu: &str) {
         let fichiers = vec![("SHA256SUMS".to_owned(), b"x".to_vec()), (appimage(), format!("{contenu}# {tag}\n").into_bytes())];
         *self.publie.lock().unwrap() = Publie { tag: tag.into(), fichiers, ..Publie::default() };
     }
 
-    fn donnees(&self) -> PathBuf {
+    pub fn donnees(&self) -> PathBuf {
         self.dossier.path().join("donnees")
     }
 
-    fn moteur(&self) -> Arc<Moteur> {
+    pub fn moteur(&self) -> Arc<Moteur> {
         let (etats, visites) = (self.etats.clone(), self.visites.clone());
         ouvrir(
             &self.donnees(),
@@ -129,9 +129,13 @@ impl Monde {
 
     /// Refait tout dans un second programme, coupé net à l'étape voulue.
     fn couper(&self, action: &str, etape: &str) {
+        self.couper_app(APP, "", action, etape);
+    }
+
+    pub fn couper_app(&self, id: &str, site: &str, action: &str, etape: &str) {
         let fin = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "moteur::scenarios::programme_coupe", "--ignored"])
-            .envs([("COUPURE", etape), ("ACTION", action), ("API", &self.api.adresse)])
+            .envs([("COUPURE", etape), ("ACTION", action), ("API", &self.api.adresse), ("ID", id), ("SITE", site)])
             .env("DONNEES", self.donnees())
             .output()
             .unwrap();
@@ -160,17 +164,17 @@ fn ouvrir(
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let docker = Docker { programme: donnees.with_file_name("docker") };
-    let (essai, reponse) = (Duration::from_millis(400), Duration::from_secs(10));
+    let (essai, reponse) = (Duration::from_millis(400), Duration::from_secs(3));
     Moteur::ouvrir(donnees.to_owned(), Dehors { api: api.parse().unwrap(), coffre, docker, navigateur, prevenir, essai, reponse }).unwrap()
 }
 
-fn etat(moteur: &Moteur, id: &str) -> AppState {
+pub fn etat(moteur: &Moteur, id: &str) -> AppState {
     let etat = moteur.liste().into_iter().find(|a| a.info.id == id).unwrap().state;
     assert!(etat.problem.as_ref().is_none_or(|p| !p.message.contains('\'')), "apostrophe droite : {etat:?}");
     etat
 }
 
-fn fini(moteur: &Moteur, id: &str) -> AppState {
+pub fn fini(moteur: &Moteur, id: &str) -> AppState {
     attendre(|| etat(moteur, id).status != Status::Working);
     etat(moteur, id)
 }
@@ -187,7 +191,8 @@ fn demarrer_puis_arreter(moteur: &Arc<Moteur>) {
     std::thread::sleep(Duration::from_millis(500));
     block_on(moteur.arreter(APP)).unwrap();
     // Une mise à jour connue s'installe à la fermeture.
-    assert_eq!((fini(moteur, APP).status, etat(moteur, APP).problem), (Status::Ready, None));
+    assert_eq!(fini(moteur, APP).status, Status::Ready);
+    assert_eq!(moteur.memoire.lock().unwrap().trouver(APP).unwrap().1.probleme, None);
 }
 
 #[test]
@@ -293,12 +298,14 @@ fn mise_a_jour_retour_arriere_puis_reparation() {
     let revenu = etat(&moteur, APP);
     let probleme = revenu.problem.unwrap();
     assert!(probleme.message.contains("2.0.0") && probleme.message.contains("1.0.0 a été remise"), "{probleme:?}");
-    assert!(probleme.detail.unwrap().contains("bibliothèque introuvable"));
+    assert!(probleme.detail.as_ref().unwrap().contains("bibliothèque introuvable"));
     assert_eq!((revenu.status, revenu.installed.unwrap().version.as_str(), revenu.updatable), (Status::Ready, "1.0.0", false));
     assert_eq!(monde.versions_sur_le_disque(), ["v1.0.0"]);
 
     // Elle n'est ni proposée ni réinstallée toute seule, même après un redémarrage du launcher et une nouvelle recherche.
+    // L'explication reste elle aussi.
     let moteur = monde.moteur();
+    assert_eq!(etat(&moteur, APP).problem, Some(probleme));
     block_on(moteur.chercher()).unwrap();
     block_on(moteur.mettre_a_jour_seul());
     assert_eq!((version(&moteur).as_deref(), etat(&moteur, APP).updatable), (Some("1.0.0"), false));
@@ -307,7 +314,8 @@ fn mise_a_jour_retour_arriere_puis_reparation() {
 
     // Demandée exprès, elle est réessayée, et refusée de nouveau.
     moteur.mettre_a_jour(APP).unwrap();
-    assert_eq!(fini(&moteur, APP).installed.unwrap().version, "2.0.0");
+    let essai = fini(&moteur, APP);
+    assert_eq!((essai.installed.unwrap().version.as_str(), essai.problem), ("2.0.0", None));
     block_on(moteur.lancer(APP)).unwrap();
     attendre(|| etat(&moteur, APP).problem.is_some());
     assert_eq!((version(&moteur).as_deref(), etat(&moteur, APP).updatable), (Some("1.0.0"), false));
@@ -315,7 +323,7 @@ fn mise_a_jour_retour_arriere_puis_reparation() {
     // La 3 marche : prise toute seule, et la 1 part quand la 3 a démarré.
     monde.publier("v3.0.0", BONNE);
     block_on(moteur.chercher()).unwrap();
-    assert!(etat(&moteur, APP).updatable);
+    assert_eq!((etat(&moteur, APP).updatable, etat(&moteur, APP).problem), (true, None));
     block_on(moteur.mettre_a_jour_seul());
     assert_eq!((version(&moteur).as_deref(), monde.versions_sur_le_disque().len()), (Some("3.0.0"), 2));
     demarrer_puis_arreter(&moteur);
@@ -440,14 +448,18 @@ fn programme_coupe() {
     let Ok(donnees) = std::env::var("DONNEES") else { return };
     let coffre = Arc::new(Coffre::avec(|| Err(keyring_core::Error::NoDefaultStore)));
     let moteur = ouvrir(Path::new(&donnees), &std::env::var("API").unwrap(), coffre, Box::new(|_| {}), Box::new(|_| {}));
+    let id = &std::env::var("ID").unwrap();
+    if id == SERVEUR {
+        moteur.memoire.lock().unwrap().trouver(id).unwrap().0.url = std::env::var("SITE").ok();
+    }
     match std::env::var("ACTION").unwrap().as_str() {
-        "installer" => moteur.installer(APP).unwrap(),
-        "mettre à jour" => moteur.mettre_a_jour(APP).unwrap(),
-        "ouvrir" => block_on(moteur.lancer(APP)).unwrap(),
-        "désinstaller" => block_on(moteur.desinstaller(APP)).unwrap(),
+        "installer" => moteur.installer(id).unwrap(),
+        "mettre à jour" => moteur.mettre_a_jour(id).unwrap(),
+        "ouvrir" => block_on(moteur.lancer(id)).unwrap(),
+        "désinstaller" => block_on(moteur.desinstaller(id)).unwrap(),
         autre => panic!("{autre}"),
     }
-    fini(&moteur, APP);
+    fini(&moteur, id);
     std::thread::sleep(Duration::from_secs(2));
 }
 
@@ -658,69 +670,6 @@ fn ajouter_et_retirer() {
         assert!(relu.installer(inconnu).is_err() && relu.annuler(inconnu).is_err() && relu.page(inconnu).is_err() && relu.retirer(inconnu).is_err());
         assert!(block_on(relu.lancer(inconnu)).is_err() && block_on(relu.arreter(inconnu)).is_err() && block_on(relu.desinstaller(inconnu)).is_err());
     }
-}
-
-/// Un faux `docker` qui note ce qu'on lui demande et se souvient si les conteneurs tournent.
-#[test]
-fn application_docker() {
-    let monde = Monde::new();
-    monde.publier("v1.0.0", BONNE);
-    monde.publie.lock().unwrap().fichiers.push(("compose.yaml".into(), b"services: {}\n".to_vec()));
-    let ici = monde.dossier.path().display().to_string();
-    script(
-        monde.dossier.path(),
-        "docker",
-        &format!(
-            "echo \"$*\" >> '{ici}/demandes'\n[ -e '{ici}/eteint' ] && exit 1\ncase \" $* \" in *' up '*) touch '{ici}/tourne';; *' stop '*|*' down '*) rm -f '{ici}/tourne';; *' ps '*) [ -e '{ici}/tourne' ] && echo abc;; esac\nexit 0"
-        ),
-    );
-    let demandes = || fs::read_to_string(monde.dossier.path().join("demandes")).unwrap();
-    let site = Serveur::new(|_, vers| reponse(vers, "200 OK", "", b"bonjour"));
-    let moteur = monde.moteur();
-    moteur.memoire.lock().unwrap().trouver(SERVEUR).unwrap().0.url = Some(site.adresse.clone());
-
-    fs::write(monde.dossier.path().join("eteint"), "").unwrap();
-    moteur.installer(SERVEUR).unwrap();
-    assert!(fini(&moteur, SERVEUR).problem.unwrap().message.contains("éteint"));
-    fs::remove_file(monde.dossier.path().join("eteint")).unwrap();
-
-    moteur.installer(SERVEUR).unwrap();
-    assert_eq!(fini(&moteur, SERVEUR).status, Status::Running);
-    assert!(demandes().contains(&format!(
-        "compose -p {SERVEUR} -f {ici}/donnees/apps/{SERVEUR}/v1.0.0/compose.yaml --project-directory {ici}/donnees/apps/{SERVEUR}/projet up -d --pull always"
-    )));
-    block_on(moteur.lancer(SERVEUR)).unwrap();
-    assert_eq!(monde.visites.lock().unwrap().join(" "), site.adresse);
-    assert!(moteur.mettre_a_jour(SERVEUR).unwrap_err().contains("arrête-la"));
-
-    // Arrêtée puis rouverte : sans chercher de nouvelles images.
-    block_on(moteur.arreter(SERVEUR)).unwrap();
-    assert_eq!(etat(&moteur, SERVEUR).status, Status::Ready);
-    block_on(moteur.lancer(SERVEUR)).unwrap();
-    assert!(demandes().trim_end().lines().any(|l| l.ends_with("projet up -d")));
-    assert_eq!(etat(&moteur, SERVEUR).status, Status::Running);
-
-    // Arrêtée alors qu'une version attend : elle est mise à jour aussitôt, sans se rallumer.
-    monde.publie.lock().unwrap().tag = "v2.0.0".into();
-    block_on(moteur.chercher()).unwrap();
-    assert!(etat(&moteur, SERVEUR).updatable && !demandes().contains(" create "));
-    block_on(moteur.arreter(SERVEUR)).unwrap();
-    attendre(|| etat(&moteur, SERVEUR).installed.is_some_and(|i| i.version == "2.0.0"));
-    assert_eq!(fini(&moteur, SERVEUR).status, Status::Ready);
-    assert!(demandes().contains("v2.0.0/compose.yaml --project-directory") && demandes().contains("projet create --pull always"));
-    block_on(moteur.lancer(SERVEUR)).unwrap();
-    assert_eq!(etat(&moteur, SERVEUR).status, Status::Running);
-
-    // Le launcher rouvert demande à Docker où elle en est. Une donnée posée dans le projet survit à la désinstallation.
-    let projet = monde.donnees().join("apps").join(SERVEUR).join("projet");
-    fs::write(projet.join(".env"), "TZ=Europe/Paris").unwrap();
-    let moteur = monde.moteur();
-    block_on(moteur.chercher()).unwrap();
-    assert_eq!(etat(&moteur, SERVEUR).status, Status::Running);
-    block_on(moteur.desinstaller(SERVEUR)).unwrap();
-    assert_eq!((etat(&moteur, SERVEUR).status, etat(&moteur, SERVEUR).problem), (Status::Absent, None));
-    assert!(demandes().contains(&format!("compose -p {SERVEUR} down\n")) && !demandes().contains(" -v"));
-    assert!(projet.join(".env").exists());
 }
 
 /// Avec une vraie AppImage, qui ouvre une vraie fenêtre : `APPIMAGE_ESSAI=… xvfb-run cargo test -- --ignored vraie_appimage`.

@@ -66,6 +66,15 @@ test('un retour à la version d’avant n’est pas une mise à jour faite toute
   assert.equal(quietFrom(library, find(library, 'a')), undefined);
 });
 
+test('une version refusée ne compte pas comme une mise à jour, et ne coupe pas court aux gestes', () => {
+  const back = { installed: at('1.0'), latest: { ...at('1.1'), notes: '', page: '' }, problem: { message: 'La version 1.1 n’a pas démarré.' } };
+  const library = play([{ type: 'listed', apps: [app('a', { status: 'ready', installed: at('1.1') })] }, state('a', { ...back, status: 'running' }), { type: 'sent', id: 'a', gesture: 'stop' }]);
+  assert.equal(quietFrom(library, find(library, 'a')), undefined);
+  assert.equal(reduce(library, state('a', { ...back, status: 'running' })).sent.a, 'stop');
+  assert.equal(reduce(library, state('a', { ...back, status: 'ready' })).sent.a, undefined);
+  assert.equal(reduce(library, state('a', { ...back, status: 'running', problem: { message: 'Docker ne répond pas.' } })).sent.a, undefined);
+});
+
 test('un refus s’affiche sur l’application, sans écraser ce que le launcher a déjà dit', () => {
   const library = play([{ type: 'listed', apps: [app('a'), app('b', { problem: { message: 'Docker ne répond pas.', detail: 'code 1' } })] }]);
   assert.equal(find(reduce(library, { type: 'refused', id: 'a', message: 'Plus de place.' }), 'a').state.problem?.message, 'Plus de place.');

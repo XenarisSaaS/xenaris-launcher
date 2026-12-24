@@ -5,17 +5,17 @@
 use crate::bibliotheque::{ajoutees, catalogue, lire_adresse};
 use crate::coffre::Coffre;
 use crate::contrat::{App, AppInfo, AppState, Installed, Kind, Latest, Phase, Problem, Progress, Status};
-use crate::docker::{Compose, Docker};
+use crate::docker::Docker;
 use crate::donnees;
 use crate::fichiers::{Format, Ordinateur, choisir};
 use crate::github::{Erreur, Fichier, Github, Version, page_des_versions};
-use crate::installation::{self, Echec, Fiche, Place, Posee, a_part, demande};
+use crate::installation::{self, Chantier, Echec, Fiche, Image, Place, Posee, Refusee, a_part, demande};
 use crate::processus::{self, Processus};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -117,6 +117,13 @@ fn decrire(info: &AppInfo, suivi: &Suivi, ordinateur: Ordinateur) -> AppState {
     let fichier = suivi.derniere.as_ref().map(|v| utile(info.kind, ordinateur, v).map(|(_, f)| f));
     let numero = suivi.derniere.as_ref().map(Version::numero);
     let action = suivi.action.as_ref().filter(|a| a.visible);
+    // Un serveur à l'essai : tant que la nouvelle version n'a pas fait ses preuves, l'installée reste celle d'avant.
+    let installee = suivi.fiche.as_ref().map(|f| match f.chantier {
+        Some(Chantier::Essai | Chantier::Retour) => f.precedente.as_ref().unwrap_or(&f.actuelle),
+        _ => &f.actuelle,
+    });
+    // La dernière version publiée est celle qui n'a pas démarré : elle n'est plus proposée, et l'explication reste jusqu'à la suivante.
+    let refusee = suivi.fiche.as_ref().and_then(|f| f.refusee.as_ref()).filter(|r| numero.as_ref().is_none_or(|n| *n == r.version));
     AppState {
         id: info.id.clone(),
         status: if action.is_some() {
@@ -130,10 +137,8 @@ fn decrire(info: &AppInfo, suivi: &Suivi, ordinateur: Ordinateur) -> AppState {
         } else {
             Status::Absent
         },
-        installed: suivi.fiche.as_ref().map(|f| Installed { version: f.actuelle.version.clone(), at: f.actuelle.at.clone(), bytes: f.actuelle.bytes }),
-        // Celle qui vient d'échouer n'est plus proposée : la suivante le sera.
-        updatable: matches!(fichier, Some(Some(_)))
-            && suivi.fiche.as_ref().is_some_and(|f| Some(&f.actuelle.version) != numero.as_ref() && f.refusee != numero),
+        installed: installee.map(|p| Installed { version: p.version.clone(), at: p.at.clone(), bytes: p.bytes }),
+        updatable: matches!(fichier, Some(Some(_))) && refusee.is_none() && installee.is_some_and(|p| Some(&p.version) != numero.as_ref()),
         latest: suivi.derniere.as_ref().map(|v| Latest {
             version: v.numero(),
             at: v.published_at.clone().unwrap_or_default(),
@@ -142,7 +147,7 @@ fn decrire(info: &AppInfo, suivi: &Suivi, ordinateur: Ordinateur) -> AppState {
             page: info.repo.as_deref().map(|depot| v.page(depot)).unwrap_or_default(),
         }),
         progress: action.and_then(|a| a.progres),
-        problem: suivi.probleme.clone(),
+        problem: suivi.probleme.as_ref().or(refusee.map(|r| &r.probleme)).cloned(),
     }
 }
 
@@ -327,7 +332,7 @@ impl Moteur {
     }
 
     /// Les conteneurs vivent sans le launcher : leur état se demande à Docker.
-    async fn regarder_docker(&self) {
+    async fn regarder_docker(self: &Arc<Self>) {
         let installees: Vec<_> = {
             let memoire = self.memoire.lock().unwrap();
             memoire
@@ -342,6 +347,7 @@ impl Moteur {
             if let Ok(tourne) = a_part(move || Ok(docker.tourne(&projet))).await {
                 self.changer(&id, |s| s.tourne = if s.action.is_none() { tourne } else { s.tourne });
             }
+            self.reprendre_a_part(&id);
         }
     }
 
@@ -355,7 +361,7 @@ impl Moteur {
         }
     }
 
-    /// Sans qu'on la demande : seulement si le réglage est actif et l'application fermée. Déjà occupée : ce sera pour la prochaine fois.
+    /// Sans qu'on la demande : seulement si le réglage est actif, et si `reserver_mise_a_jour` le permet. Sinon, ce sera pour la prochaine fois.
     fn mise_a_jour_voulue(self: &Arc<Self>, id: &str) -> Option<(AppInfo, Reservation)> {
         let voulue = {
             let mut memoire = self.memoire.lock().unwrap();
@@ -395,14 +401,15 @@ impl Moteur {
     fn reserver_mise_a_jour(self: &Arc<Self>, id: &str) -> Result<(AppInfo, Reservation), String> {
         self.reserver(id, true, |info, suivi| match suivi {
             Suivi { fiche: None, .. } => Err(format!("{} n’est pas installée.", info.name)),
-            Suivi { tourne: true, .. } => Err(format!("{} est ouverte : arrête-la avant de la mettre à jour.", info.name)),
+            // Un serveur tourne en continu : lui se met à jour allumé (serveur.rs).
+            Suivi { tourne: true, .. } if info.kind != Kind::Docker => Err(format!("{} est ouverte : arrête-la avant de la mettre à jour.", info.name)),
             _ => Ok(()),
         })
     }
 
     pub fn annuler(&self, id: &str) -> Result<(), String> {
         match &self.memoire.lock().unwrap().trouver(id)?.1.action {
-            Some(action) if !action.annulable => Err("C’est trop tard pour annuler : l’étape en cours doit aller au bout. Elle finit dans un instant.".into()),
+            Some(action) if !action.annulable => Err("C’est trop tard pour annuler : l’étape en cours doit aller au bout. Attends qu’elle finisse.".into()),
             Some(action) => {
                 let _ = action.annuler.send(true);
                 Ok(())
@@ -424,14 +431,18 @@ impl Moteur {
 
     async fn poser(self: &Arc<Self>, info: AppInfo, mut reservation: Reservation) {
         let fin = self.poser_version(&info, &mut reservation.annule).await;
-        // Réussie ou non : ce dont la fiche ne parle pas s'en va.
-        let (place, fiche) = (self.place(&info.id), self.fiche(&info.id));
+        self.ranger_la_place(&info.id).await;
+        reservation.finir(fin);
+    }
+
+    /// Action réussie ou non : ce dont la fiche ne parle pas s'en va.
+    async fn ranger_la_place(&self, id: &str) {
+        let (place, fiche) = (self.place(id), self.fiche(id));
         let _ = a_part(move || {
             place.menage(fiche.as_ref());
             Ok(())
         })
         .await;
-        reservation.finir(fin);
     }
 
     fn fiche(&self, id: &str) -> Option<Fiche> {
@@ -462,6 +473,9 @@ impl Moteur {
             let docker = self.dehors.docker.clone();
             a_part(move || docker.pret()).await?; // avant de télécharger : rien ne sert de commencer sans lui
         }
+        if info.kind == Kind::Docker {
+            self.reprendre_serveur(info).await?;
+        }
         let reponse = tokio::select! {
             reponse = self.github.derniere(depot) => reponse,
             () = demande(annule) => return Err(Echec::Annule),
@@ -476,47 +490,35 @@ impl Moteur {
             return Err(Echec::dire(format!("La version {} de {} n’est pas disponible sur ce système.", version.numero(), info.name)));
         };
 
-        let (place, avancer) = (self.place(&info.id), self.avancer(&info.id));
+        let (place, numero) = (self.place(&info.id), version.numero());
         let recu = place.recevoir(&self.github, depot, fichier, annule, self.avancer(&info.id)).await?;
-        avancer(Progress { phase: Phase::Install, done: 0, total: None });
-        let (suite, annulation, docker, app, moteur) = (place.clone(), annule.clone(), self.dehors.docker.clone(), info.clone(), self.clone());
-        let (numero, premiere) = (version.numero(), ancienne.is_none());
-        let posee = a_part(move || {
-            let dossier = suite.nouveau(&numero)?;
-            let chemin = suite.chemin(&dossier);
-            let programme = if let Some(format) = format {
-                let nom = app.repo.as_deref().and_then(|d| d.split('/').nth(1)).unwrap_or_default();
-                if format == Format::Nsis {
-                    moteur.sceller(&app.id)?; // un installateur Windows ne s'interrompt pas sans laisser de traces
-                }
-                let programme = suite.remplir(format, &recu, &dossier, &[&app.id, &app.name, nom], &annulation)?;
-                moteur.sceller(&app.id)?;
-                programme
-            } else {
-                fs::rename(&recu, chemin.join(COMPOSE))?;
-                // Mise à jour : l'application est arrêtée, et le reste. « Ouvrir » la démarrera.
-                let comment = if premiere { Compose::Installer } else { Compose::Preparer };
-                let faite = docker.composer(comment, &app.id, &suite.projet()?, &chemin.join(COMPOSE), &annulation).and_then(|()| moteur.sceller(&app.id));
-                if premiere && faite.is_err() {
-                    let _ = docker.retirer(&app.id); // des conteneurs à moitié créés garderaient le port
-                }
-                faite?;
-                COMPOSE.to_owned()
+        self.avancer(&info.id)(Progress { phase: Phase::Install, done: 0, total: None });
+        let Some(format) = format else {
+            return match ancienne {
+                Some(ancienne) => self.remplacer_serveur(info, numero, recu, ancienne, annule).await,
+                None => self.installer_serveur(info, numero, recu, annule).await,
             };
+        };
+        let (annulation, app, moteur) = (annule.clone(), info.clone(), self.clone());
+        let posee = a_part(move || {
+            let dossier = place.nouveau(&numero)?;
+            let nom = app.repo.as_deref().and_then(|d| d.split('/').nth(1)).unwrap_or_default();
+            if format == Format::Nsis {
+                moteur.sceller(&app.id)?; // un installateur Windows ne s'interrompt pas sans laisser de traces
+            }
+            let programme = place.remplir(format, &recu, &dossier, &[&app.id, &app.name, nom], &annulation)?;
+            moteur.sceller(&app.id)?;
             etape!("remplie");
-            Ok(Posee { version: numero, at: donnees::maintenant(), bytes: installation::taille(&chemin), dossier, programme })
+            let bytes = installation::taille(&place.chemin(&dossier));
+            Ok(Posee { version: numero, at: donnees::maintenant(), bytes, dossier, programme, images: Vec::new() })
         })
         .await?;
 
         // La seule bascule : avant, l'ancienne version ; après, la nouvelle.
-        let docker = info.kind == Kind::Docker;
         // Une version jamais ouverte ne vaut rien comme secours : on garde celle d'avant, qui a marché.
-        let precedente = ancienne.and_then(|f| f.precedente.or(Some(f.actuelle))).filter(|_| !docker);
-        self.enregistrer(&info.id, Fiche { actuelle: posee, precedente, refusee: None })?;
+        let precedente = ancienne.and_then(|f| f.precedente.or(Some(f.actuelle)));
+        self.enregistrer(&info.id, Fiche { actuelle: posee, precedente, refusee: None, chantier: None })?;
         etape!("basculee");
-        if docker && premiere {
-            self.changer(&info.id, |s| s.tourne = true);
-        }
         Ok(())
     }
 
@@ -564,7 +566,7 @@ impl Moteur {
             Suivi { tourne: true, .. } if !docker => Err(format!("{} est déjà ouverte.", info.name)),
             _ => Ok(()),
         })?;
-        let fin = if docker { self.lancer_docker(&info, &mut reservation.annule).await } else { self.lancer_programme(&info).await };
+        let fin = if docker { self.ouvrir_serveur(&info, &mut reservation.annule).await } else { self.lancer_programme(&info).await };
         reservation.finir(fin);
         Ok(())
     }
@@ -575,7 +577,7 @@ impl Moteur {
         let lance = a_part(move || Ok(processus::lancer(&programme, &journal))).await?;
         let enfant = match lance {
             Ok(enfant) => enfant,
-            Err(erreur) => return Err(Echec::Probleme(self.revenir(&info.id, &erreur.to_string()))),
+            Err(erreur) => return self.revenir(&info.id, &erreur.to_string()).map_or(Ok(()), |probleme| Err(Echec::Probleme(probleme))),
         };
         let processus = Processus::de(enfant.id());
         let _ = donnees::ecrire(&self.suivi(&info.id, "json"), &processus);
@@ -610,7 +612,7 @@ impl Moteur {
             let voulu = moteur.memoire.lock().unwrap().trouver(&id).is_ok_and(|(_, s)| s.arret);
             // Une fin normale, même rapide, n'est pas une panne : l'application était peut-être déjà ouverte ailleurs.
             let panne = fin.filter(|fin| !confirmee && !voulu && !fin.success());
-            let probleme = panne.map(|fin| moteur.revenir(&id, &format!("{fin}\n{}", processus::fin_du_journal(&journal))));
+            let probleme = panne.and_then(|fin| moteur.revenir(&id, &format!("{fin}\n{}", processus::fin_du_journal(&journal))));
             let _ = fs::remove_file(moteur.suivi(&id, "json"));
             moteur.changer(&id, |s| {
                 (s.tourne, s.processus) = (false, None);
@@ -634,48 +636,21 @@ impl Moteur {
         }
     }
 
-    /// Elle ne démarre pas : remet la précédente s'il y en a une, et dit ce qui s'est passé.
-    fn revenir(&self, id: &str, detail: &str) -> Problem {
+    /// Elle ne démarre pas : remet la précédente s'il y en a une, et garde l'explication dans la fiche. Sinon, rend le problème à montrer.
+    fn revenir(&self, id: &str, detail: &str) -> Option<Problem> {
         let nom = self.memoire.lock().unwrap().trouver(id).map(|(info, _)| info.name.clone()).unwrap_or_default();
         if let Some(Fiche { actuelle, precedente: Some(ancienne), .. }) = self.fiche(id) {
             let message =
                 format!("La version {} de {nom} s’est arrêtée aussitôt : la version {} a été remise. Tu peux l’ouvrir.", actuelle.version, ancienne.version);
-            let fiche = Fiche { actuelle: ancienne, precedente: None, refusee: Some(actuelle.version) };
+            let refusee = Refusee { version: actuelle.version, probleme: Problem::avec(message, detail), eteinte: false };
+            let fiche = Fiche { actuelle: ancienne, precedente: None, refusee: Some(refusee), chantier: None };
             if self.enregistrer(id, fiche.clone()).is_ok() {
                 etape!("revenue");
                 self.place(id).menage(Some(&fiche));
-                return Problem::avec(message, detail);
+                return None;
             }
         }
-        Problem::avec(format!("{nom} s’est arrêtée aussitôt ouverte. Réessaie ; si ça continue, désinstalle-la puis réinstalle-la."), detail)
-    }
-
-    async fn lancer_docker(self: &Arc<Self>, info: &AppInfo, annule: &mut watch::Receiver<bool>) -> Result<(), Echec> {
-        let fiche = self.fiche(&info.id).ok_or_else(|| Echec::dire(format!("{} n’est pas installée.", info.name)))?;
-        let (place, docker, id, annulation) = (self.place(&info.id), self.dehors.docker.clone(), info.id.clone(), annule.clone());
-        a_part(move || {
-            docker.pret()?;
-            if docker.tourne(&id) { Ok(()) } else { docker.composer(Compose::Ouvrir, &id, &place.projet()?, &place.programme(&fiche.actuelle), &annulation) }
-        })
-        .await?;
-        self.changer(&info.id, |s| s.tourne = true);
-
-        let adresse = info.url.as_deref().unwrap_or_default();
-        let local = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(3)).build();
-        let local = local.map_err(|e| Echec::avec("Le launcher a rencontré une erreur. Réessaie.", e))?;
-        let repond = async {
-            while local.get(adresse).send().await.is_err() {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-            }
-        };
-        tokio::select! {
-            () = repond => (self.dehors.navigateur)(adresse),
-            () = demande(annule) => return Err(Echec::Annule),
-            () = tokio::time::sleep(self.dehors.reponse) => {
-                return Err(Echec::avec(format!("{} a démarré mais ne répond pas encore. Réessaie dans une minute.", info.name), format!("Aucune réponse à {adresse}")));
-            }
-        }
-        Ok(())
+        Some(Problem::avec(format!("{nom} s’est arrêtée aussitôt ouverte. Réessaie ; si ça continue, désinstalle-la puis réinstalle-la."), detail))
     }
 
     pub async fn arreter(self: &Arc<Self>, id: &str) -> Result<(), String> {
@@ -817,7 +792,14 @@ fn message(echec: Echec) -> String {
     }
 }
 
+#[path = "serveur.rs"]
+mod serveur;
+
 /// Des histoires entières, avec un faux GitHub local et de vrais programmes.
 #[cfg(all(test, target_os = "linux"))]
 #[path = "scenarios.rs"]
 mod scenarios;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "scenarios_serveur.rs"]
+mod scenarios_serveur;

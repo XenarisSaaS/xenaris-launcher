@@ -21,9 +21,9 @@ export function mainButton({ info, state }: App, sent?: Gesture): Button {
   if (waiting) return { label: waiting };
   if (state.status === 'working') return { label: state.progress ? PHASE[state.progress.phase] : 'Préparation' };
   if (state.status === 'unavailable') return { label: 'Voir les versions', gesture: 'open_page' };
-  // Un site ne s'installe pas ; un serveur allumé s'ouvre dans le navigateur autant de fois qu'on veut.
-  if (info.kind === 'web' || (info.kind === 'docker' && state.status === 'running')) return { label: 'Ouvrir', gesture: 'open' };
-  if (state.status === 'running') return { label: 'En cours' };
+  if (info.kind === 'web') return { label: 'Ouvrir', gesture: 'open' };
+  // Un serveur allumé se met à jour sans qu'on l'arrête, et s'ouvre dans le navigateur autant de fois qu'on veut.
+  if (state.status === 'running' && info.kind !== 'docker') return { label: 'En cours' };
   if (state.status === 'absent') return { label: 'Installer', gesture: 'install' };
   return state.updatable ? { label: 'Mettre à jour', gesture: 'update' } : { label: 'Ouvrir', gesture: 'open' };
 }
@@ -45,6 +45,9 @@ export function inkOf({ info, state }: App): number {
   return state.progress.phase === 'download' ? (progressOf(state) ?? 0) : 100;
 }
 
+/** La dernière version n'a pas démarré, celle d'avant est revenue : `problem` l'explique jusqu'à la prochaine, mais l'application marche. */
+export const refused = ({ installed, latest, updatable, problem }: AppState) => Boolean(problem && installed && latest && !updatable && installed.version !== latest.version);
+
 export type Tone = 'good' | 'ink' | 'critical';
 
 interface StatusContext {
@@ -62,7 +65,9 @@ export function statusLine({ info, state }: App, { quiet, sent }: StatusContext 
     const phase = state.progress ? PHASE[state.progress.phase] : 'Préparation';
     return { text: done === undefined ? phase : `${phase} ${done}\u00a0%` };
   }
-  if (state.problem) return { text: 'À régler', tone: 'critical' };
+  // Un serveur que personne n'a éteint et qui ne tourne plus : là, il y a quelque chose à faire.
+  const settled = refused(state) && (info.kind === 'release' || state.status === 'running');
+  if (state.problem && !settled) return { text: 'À régler', tone: 'critical' };
   if (state.status === 'running') return { text: 'En cours', tone: 'good' };
   if (state.status === 'unavailable') return { text: 'Indisponible ici' };
   if (info.kind === 'web') return { text: 'Site web' };
@@ -104,7 +109,10 @@ export function hint(app: App, { speed: pace, settings, quietFrom, offline }: Hi
   const next = latest && version(latest.version);
   if (status === 'working') {
     if (progress?.phase === 'verify') return 'On vérifie que c’est bien le fichier publié.';
-    if (progress?.phase === 'install') return info.kind === 'docker' ? 'Docker prépare les conteneurs. La première fois, compte quelques minutes.' : 'Presque prêt.';
+    if (progress?.phase === 'install') {
+      if (info.kind !== 'docker') return 'Presque prêt.';
+      return installed ? 'Le serveur s’éteindra quelques secondes, une fois la nouvelle version téléchargée.' : 'Docker prépare les conteneurs. La première fois, compte quelques minutes.';
+    }
     if (!progress || !pace) return '';
     return progress.total ? `${speed(pace)}, ${remaining((progress.total - progress.done) / pace)}` : speed(pace);
   }
@@ -117,11 +125,12 @@ export function hint(app: App, { speed: pace, settings, quietFrom, offline }: Hi
     return bytes ? `${size(bytes)} à télécharger` : '';
   }
   if (updatable && next) {
-    // Un serveur reste allumé : personne ne le « ferme », il faut le lui dire.
-    if (status === 'running') return settings?.autoUpdate && info.kind !== 'docker' ? `La ${next} s’installera quand tu l’auras fermée.` : `Arrête-la pour installer la ${next}.`;
+    if (status === 'running' && info.kind !== 'docker') return settings?.autoUpdate ? `La ${next} s’installera quand tu l’auras fermée.` : `Arrête-la pour installer la ${next}.`;
     if (!online) return `La ${next} attend le retour d’Internet.`;
+    if (status === 'running') return `Version ${next}. Coupure de quelques secondes, tes données restent.`;
     return bytes ? `Version ${next}, ${size(bytes)} à télécharger` : `Version ${next}`;
   }
+  if (refused(state) && installed) return `Version ${version(installed.version)}. La ${next} n’a pas démarré ici.`;
   if (quietFrom && installed) return `Mise à jour toute seule, de la ${version(quietFrom)} à la ${version(installed.version)}.`;
   if (info.kind === 'docker' && info.url) return status === 'running' ? `Allumé : ${host(info.url)}` : `S’ouvre dans ton navigateur : ${host(info.url)}`;
   return installed ? `Version ${version(installed.version)}, à jour` : '';

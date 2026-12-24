@@ -1,7 +1,7 @@
 //! Les applications Docker : `docker compose`, toujours avec des arguments séparés, jamais par un shell.
 
 use crate::contrat::Problem;
-use crate::installation::Echec;
+use crate::installation::{Echec, Image};
 use crate::processus::Processus;
 use crate::systeme::{hors_appimage, sans_console};
 use std::io::{self, Read};
@@ -12,16 +12,6 @@ use tokio::sync::watch;
 
 /// Une question à Docker ; il répond tout de suite, ou il est bloqué.
 const QUESTION: Duration = Duration::from_secs(20);
-
-#[derive(Clone, Copy)]
-pub enum Compose {
-    /// Prend les images les plus récentes et démarre.
-    Installer,
-    /// Pareil, sans démarrer : une application arrêtée se met à jour sans se rallumer.
-    Preparer,
-    /// Démarre ce qui est là, sans rien chercher : ouvrir doit marcher hors ligne, et ne pas changer de version.
-    Ouvrir,
-}
 
 #[derive(Clone)]
 pub struct Docker {
@@ -48,19 +38,6 @@ impl Docker {
         }
     }
 
-    /// Crée, remplace ou démarre les conteneurs. S'il manque une image, ceux qui existent ne sont pas touchés.
-    pub fn composer(&self, comment: Compose, id: &str, projet: &Path, compose: &Path, annule: &watch::Receiver<bool>) -> Result<(), Echec> {
-        let (compose, dossier) = (compose.to_string_lossy(), projet.to_string_lossy());
-        let mut arguments = vec!["compose", "-p", id, "-f", &compose, "--project-directory", &dossier];
-        arguments.extend(match comment {
-            Compose::Installer => &["up", "-d", "--pull", "always"][..],
-            Compose::Preparer => &["create", "--pull", "always"],
-            Compose::Ouvrir => &["up", "-d"],
-        });
-        self.lancer(Some(projet), &arguments, None, Some(annule))?;
-        Ok(())
-    }
-
     /// Au moins un conteneur tourne. Docker absent ou éteint : non.
     pub fn tourne(&self, id: &str) -> bool {
         self.lancer(None, &["compose", "-p", id, "ps", "-q", "--status", "running"], Some(QUESTION), None).is_ok_and(|sortie| !sortie.trim().is_empty())
@@ -75,6 +52,38 @@ impl Docker {
     pub fn retirer(&self, id: &str) -> Result<(), Echec> {
         self.lancer(None, &["compose", "-p", id, "down"], None, None)?;
         Ok(())
+    }
+
+    /// Tous les conteneurs du projet, arrêtés compris, avec l'empreinte de l'image de chacun.
+    pub fn conteneurs(&self, id: &str) -> Result<Vec<Conteneur>, Echec> {
+        let projet = format!("label=com.docker.compose.project={id}");
+        let filtres = ["--filter", &projet, "--filter", "label=com.docker.compose.oneoff=False"];
+        let numeros = self.lancer(None, &[&["ps", "-aq", "--no-trunc"], &filtres[..]].concat(), Some(QUESTION), None)?;
+        // Un avertissement de Docker peut se glisser dans la réponse.
+        let numeros: Vec<_> = numeros.split_whitespace().filter(|n| n.len() == 64 && n.bytes().all(|c| c.is_ascii_hexdigit())).collect();
+        if numeros.is_empty() {
+            return Ok(Vec::new());
+        }
+        let reponse = self.lancer(None, &[&["container", "inspect", "--format", CONTENEUR], &numeros[..]].concat(), Some(QUESTION), None)?;
+        Ok(reponse.lines().filter_map(Conteneur::lire).collect())
+    }
+
+    /// Rend à chaque image d'avant le nom que la nouvelle lui a pris. Une image nommée par son empreinte (« @sha256: ») n'a pas bougé.
+    pub fn nommer(&self, images: &[Image]) -> Result<(), Echec> {
+        for image in images.iter().filter(|i| !i.nom.contains('@')) {
+            self.lancer(None, &["tag", &image.empreinte, &image.nom], Some(QUESTION), None)?;
+        }
+        Ok(())
+    }
+
+    /// Efface celles qui ne servent plus à personne : plus de nom, plus de conteneur (Docker refuserait). Sans gravité si l'une reste.
+    pub fn oublier(&self, images: &[Image]) {
+        for image in images {
+            let noms = self.lancer(None, &["image", "inspect", "--format", "{{len .RepoTags}}", &image.empreinte], Some(QUESTION), None);
+            if noms.is_ok_and(|n| n.trim() == "0") {
+                let _ = self.lancer(None, &["image", "rm", &image.empreinte], None, None);
+            }
+        }
     }
 
     fn lancer(&self, dossier: Option<&Path>, arguments: &[&str], limite: Option<Duration>, annule: Option<&watch::Receiver<bool>>) -> Result<String, Fin> {
@@ -119,6 +128,100 @@ impl Docker {
     }
 }
 
+/// Un projet Compose : son nom, son fichier, et le dossier où vivent ses réglages.
+#[derive(Clone)]
+pub struct Projet {
+    pub docker: Docker,
+    pub id: String,
+    pub dossier: PathBuf,
+    pub compose: PathBuf,
+}
+
+impl Projet {
+    /// Première fois : prend les images les plus récentes, puis démarre.
+    pub fn installer(&self, annule: &watch::Receiver<bool>) -> Result<(), Echec> {
+        self.compose(&["up", "-d", "--pull", "always"], None, Some(annule)).map(drop)
+    }
+
+    /// Télécharge les images, sans toucher aux conteneurs.
+    pub fn telecharger(&self, annule: &watch::Receiver<bool>) -> Result<(), Echec> {
+        self.compose(&["pull"], None, Some(annule)).map(drop)
+    }
+
+    /// Démarre ou remplace les conteneurs, sans chercher de nouvelles images : ouvrir doit marcher hors ligne, et ne pas changer de version.
+    pub fn demarrer(&self, limite: Option<Duration>, annule: Option<&watch::Receiver<bool>>) -> Result<(), Echec> {
+        self.compose(&["up", "-d"], limite, annule).map(drop)
+    }
+
+    /// Avec les images qui sont là, et aucune autre : une image absente ne doit pas être remplacée par la nouvelle.
+    pub fn redemarrer(&self, limite: Duration) -> Result<(), Echec> {
+        self.compose(&["up", "-d", "--pull", "never"], Some(limite), None).map(drop)
+    }
+
+    /// Lance une commande dans un conteneur à part, avec les mêmes volumes. `commande` : le service, puis ce qu'il exécute.
+    pub fn executer(&self, commande: &[String]) -> Result<(), Echec> {
+        let suite: Vec<_> = ["run", "--rm", "--no-deps", "-T"].into_iter().chain(commande.iter().map(String::as_str)).collect();
+        self.compose(&suite, None, None).map(drop)
+    }
+
+    /// Ce que les conteneurs ont écrit en dernier.
+    pub fn journal(&self) -> String {
+        fin(&self.compose(&["logs", "--no-color", "--tail", "20"], Some(QUESTION), None).unwrap_or_default()).to_owned()
+    }
+
+    fn compose(&self, suite: &[&str], limite: Option<Duration>, annule: Option<&watch::Receiver<bool>>) -> Result<String, Echec> {
+        let (compose, dossier) = (self.compose.to_string_lossy(), self.dossier.to_string_lossy());
+        let debut = ["compose", "-p", &self.id, "-f", &compose, "--project-directory", &dossier];
+        Ok(self.docker.lancer(Some(&self.dossier), &[&debut, suite].concat(), limite, annule)?)
+    }
+}
+
+const CONTENEUR: &str =
+    "{{.Image}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.ExitCode}}|{{.RestartCount}}";
+
+#[derive(Debug, PartialEq)]
+pub struct Conteneur {
+    pub image: Image,
+    etat: String,
+    /// Vide : l'image ne dit pas comment vérifier sa santé.
+    sante: String,
+    code: i32,
+    relances: u32,
+}
+
+impl Conteneur {
+    fn lire(ligne: &str) -> Option<Self> {
+        let [empreinte, nom, etat, sante, code, relances] = ligne.split('|').collect::<Vec<_>>()[..] else { return None };
+        let image = Image { nom: nom.into(), empreinte: empreinte.into() };
+        Some(Self { image, etat: etat.into(), sante: sante.into(), code: code.parse().ok()?, relances: relances.parse().ok()? })
+    }
+
+    pub fn tourne(&self) -> bool {
+        self.etat == "running"
+    }
+
+    /// En marche et en bonne santé, ou fini sans erreur (un service qui prépare les autres, puis s'arrête).
+    pub fn va_bien(&self) -> bool {
+        self.tourne() && matches!(self.sante.as_str(), "" | "healthy") || self.etat == "exited" && self.code == 0
+    }
+
+    /// Inutile d'attendre plus longtemps.
+    pub fn en_panne(&self) -> bool {
+        !self.va_bien() && (matches!(self.etat.as_str(), "exited" | "dead") || self.sante == "unhealthy" || self.relances >= 3)
+    }
+}
+
+impl std::fmt::Display for Conteneur {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} ({}, code {}, relancé {} fois) {}", self.image.nom, self.etat, self.code, self.relances, self.sante)
+    }
+}
+
+/// La fin d'une sortie : c'est là que se trouve l'erreur.
+fn fin(sortie: &str) -> &str {
+    &sortie[sortie.char_indices().rev().nth(2000).map_or(0, |(i, _)| i)..]
+}
+
 enum Fin {
     Impossible(io::Error),
     Rate(String),
@@ -130,7 +233,7 @@ impl From<Fin> for Echec {
     fn from(fin: Fin) -> Self {
         match fin {
             Fin::Annulee => Self::Annule,
-            Fin::Muet => Self::dire("Docker ne répond pas. Redémarre-le, puis réessaie."),
+            Fin::Muet => Self::avec("Docker ne répond pas. Redémarre-le, puis réessaie.", "Rien dans le temps prévu."),
             Fin::Impossible(erreur) => Self::avec("Docker n’a pas pu être lancé. Vérifie son installation, puis réessaie.", erreur),
             Fin::Rate(sortie) => {
                 let message = if sortie.contains("port is already allocated") || sortie.contains("address already in use") {
@@ -138,9 +241,7 @@ impl From<Fin> for Echec {
                 } else {
                     "Docker n’a pas réussi. Le détail dit pourquoi."
                 };
-                // La fin suffit, et c'est là que se trouve l'erreur.
-                let debut = sortie.char_indices().rev().nth(2000).map_or(0, |(i, _)| i);
-                Self::Probleme(Problem::avec(message, &sortie[debut..]))
+                Self::Probleme(Problem::avec(message, self::fin(&sortie)))
             }
         }
     }
@@ -169,7 +270,8 @@ mod tests {
         assert_eq!(docker("exit 0").pret(), Ok(()));
         let (_garde, annule) = watch::channel(false);
         let pris = docker("echo 'Bind for 127.0.0.1:3000 failed: port is already allocated' >&2; exit 1");
-        assert!(message(pris.composer(Compose::Installer, "x", dossier.path(), Path::new("c"), &annule)).contains("occupe"));
+        let projet = Projet { docker: pris, id: "x".into(), dossier: dossier.path().into(), compose: "c".into() };
+        assert!(message(projet.installer(&annule)).contains("occupe"));
     }
 
     #[test]
@@ -181,7 +283,8 @@ mod tests {
         let (couper, annule) = watch::channel(false);
         let recus = projet.join("recus");
         std::thread::scope(|s| {
-            let fil = s.spawn(|| docker.composer(Compose::Installer, "essai", &projet, &projet.join("compose.yaml"), &annule));
+            let compose = Projet { docker, id: "essai".into(), dossier: projet.clone(), compose: projet.join("compose.yaml") };
+            let fil = s.spawn(move || compose.installer(&annule));
             crate::essais::attendre(|| std::fs::read_to_string(&recus).is_ok_and(|r| r.contains("always")));
             let debut = Instant::now();
             couper.send(true).unwrap();
@@ -191,5 +294,20 @@ mod tests {
         let projet = projet.display();
         let attendu = format!("compose\n-p\nessai\n-f\n{projet}/compose.yaml\n--project-directory\n{projet}\nup\n-d\n--pull\nalways\n");
         assert_eq!(std::fs::read_to_string(&recus).unwrap(), attendu);
+    }
+
+    #[test]
+    fn sante_des_conteneurs() {
+        let lire = |suite: &str| Conteneur::lire(&format!("sha256:ab|app:latest|{suite}")).unwrap();
+        for bon in ["running||0|0", "running|healthy|0|7", "exited||0|0"] {
+            assert!(lire(bon).va_bien() && !lire(bon).en_panne(), "{bon}");
+        }
+        for mauvais in ["exited||1|0", "dead||0|0", "running|unhealthy|0|0", "restarting||1|3"] {
+            assert!(!lire(mauvais).va_bien() && lire(mauvais).en_panne(), "{mauvais}");
+        }
+        for attendre in ["running|starting|0|0", "created||0|0", "restarting||1|1"] {
+            assert!(!lire(attendre).va_bien() && !lire(attendre).en_panne(), "{attendre}");
+        }
+        assert_eq!(Conteneur::lire("WARNING: Error loading config file"), None);
     }
 }

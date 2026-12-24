@@ -50,7 +50,8 @@ export function Menu({ label, items, className, children }: { label: string; ite
 
   return (
     <>
-      <button ref={trigger} type="button" popoverTarget={id} aria-haspopup="menu" aria-label={label} title={label} className={className}>
+      {/* Pas de `title` : WebKitGTK laisse l'infobulle par-dessus le menu ouvert. */}
+      <button ref={trigger} type="button" popoverTarget={id} aria-haspopup="menu" aria-label={label} className={className}>
         {children}
       </button>
       <div
