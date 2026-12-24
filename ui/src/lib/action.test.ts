@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { App, AppInfo, AppState } from '../contrat.ts';
-import { canRemove, canUninstall, cardNote, diskSize, hint, inkOf, mainButton, progressOf, sideButton, statusLine } from './action.ts';
+import { canRemove, canUninstall, cardNote, diskSize, hint, inkOf, justInstalled, mainButton, progressOf, sideButton, statusLine } from './action.ts';
 
 const plain = (text: string) => text.replaceAll(/[\u00a0\u202f]/g, ' ');
 const installed = { version: '1.4.0', at: '2026-12-01T10:00:00Z', bytes: 214_000_000 };
@@ -129,4 +129,15 @@ test('désinstaller et retirer', () => {
   assert.equal(canRemove(app({}, { added: false })), false);
   assert.equal(canRemove(app({ status: 'ready', installed }, { added: true })), false);
   assert.equal(canRemove(app({ status: 'ready' }, { added: true, kind: 'web' })), true);
+});
+
+test('la fin d’installation n’est fêtée que si elle a réussi sous nos yeux', () => {
+  const during = app({ status: 'working', installed, progress: { phase: 'install', done: 0 } }).state;
+  assert.equal(justInstalled(during, app({ status: 'ready', installed }).state), true);
+  assert.equal(justInstalled(during, app({ status: 'running', installed }).state), true);
+  // Annulée : retour à « pas installée ». Ratée : un problème à régler.
+  assert.equal(justInstalled(app({ status: 'working' }).state, app({ status: 'absent' }).state), false);
+  assert.equal(justInstalled(during, app({ status: 'ready', installed, problem: { message: 'Raté' } as AppState['problem'] }).state), false);
+  // Déjà installée à l'arrivée sur la page : rien ne vient de se passer.
+  assert.equal(justInstalled(app({ status: 'ready', installed }).state, app({ status: 'ready', installed }).state), false);
 });

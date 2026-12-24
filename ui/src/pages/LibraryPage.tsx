@@ -1,10 +1,12 @@
 import { Plus, RefreshCw } from 'lucide-react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import type { App } from '../contrat.ts';
 import { useLaunched, useLauncher } from '../app/launcher.ts';
 import { link } from '../app/route.ts';
 import { cardNote, inkOf, refused } from '../lib/action.ts';
 import { buttonClass } from '../lib/classes.ts';
 import { quietFrom, sortApps } from '../lib/library.ts';
+import { useAppEffects } from '../ui/effects.ts';
 import { MainButton } from '../ui/MainButton.tsx';
 import { Poster } from '../ui/Poster.tsx';
 import { Broken, Skeleton, Waiting } from '../ui/States.tsx';
@@ -88,8 +90,8 @@ export function LibraryPage({ onAdd }: { onAdd: () => void }) {
           <Empty onAdd={onAdd} />
         ) : (
           <ul className={GRID}>
-            {sortApps(apps).map((app) => (
-              <Card key={app.info.id} app={app} />
+            {sortApps(apps).map((app, i) => (
+              <Card key={app.info.id} app={app} order={i} />
             ))}
           </ul>
         )}
@@ -119,13 +121,19 @@ function Summary({ apps, installed }: { apps: App[]; installed: number }) {
   );
 }
 
-function Card({ app }: { app: App }) {
+/** La bibliothèque a déjà été montrée depuis le lancement : ses cartes n'entrent en scène qu'une fois. */
+let greeted = false;
+
+function Card({ app, order }: { app: App; order: number }) {
   const { info, state } = app;
   const quiet = useLaunched((s) => quietFrom(s.library, app) !== undefined);
   const { text, tone } = cardNote(app, { quiet });
+  const effects = useAppEffects(app);
+  const [rises] = useState(!greeted);
+  useEffect(() => void (greeted = true), []);
   return (
-    <li className="card group relative flex flex-col overflow-hidden">
-      <Poster id={info.id} ink={inkOf(app)} className="h-40 border-b border-line" />
+    <li className={`card card-live group relative flex flex-col overflow-hidden ${rises ? 'rise' : ''}`} style={{ '--i': Math.min(order, 8) } as CSSProperties}>
+      <Poster id={info.id} ink={inkOf(app)} className="h-40 border-b border-line" {...effects} />
       <div className="flex flex-1 flex-col p-5">
         <h2 className="text-[19px] leading-tight font-semibold tracking-[-0.018em]">
           <a href={link.app(info.id)} className="outline-none after:absolute after:inset-0 after:rounded-[18px] focus-visible:after:shadow-[inset_0_0_0_2px_var(--ink)]">

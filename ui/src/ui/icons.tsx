@@ -14,7 +14,8 @@ const Mark = () => (
 /** Le launcher est rond, les applications sont carrées : on ne confond pas l'un avec les autres. */
 export function Logo({ className = 'size-8' }: { className?: string }) {
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full bg-ink text-surface ${className}`} aria-hidden>
+    // `data-brand` : là où le logo de l'ouverture vient se poser (app/opening.ts).
+    <span data-brand className={`flex shrink-0 items-center justify-center rounded-full bg-ink text-surface ${className}`} aria-hidden>
       <Mark />
     </span>
   );

@@ -1,0 +1,114 @@
+/*
+ * L'ouverture du launcher, chargée avant tout le reste : le fond du thème dès la première image (jamais de blanc),
+ * puis le X de Xenaris qui s'assemble dans son rond. Tout est en CSS : l'animation part sans attendre le JavaScript.
+ * La suite (le logo rejoint sa place dans la barre) est dans src/app/opening.ts.
+ * Les couleurs sont celles de src/index.css, recopiées : ce fichier doit suffire seul.
+ */
+html {
+  --opening-canvas: #f5f5f7;
+  background: var(--opening-canvas);
+  --opening-ink: #1d1d1f;
+  --opening-mark: #ffffff;
+  /* Android 12 et plus : l'écran de démarrage du système montre le même rond, de 160 dp, au milieu de l'écran. */
+  --opening-size: 120px;
+  --opening-shift: 0px;
+}
+@media (prefers-color-scheme: dark) {
+  html {
+    --opening-canvas: #000000;
+    --opening-ink: #f5f5f7;
+    --opening-mark: #1c1c1e;
+  }
+}
+html.android-splash {
+  --opening-size: 160px;
+}
+
+#opening {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  /* Elle ne retient jamais un clic ni une touche : l'interface dessous est déjà utilisable. */
+  pointer-events: none;
+}
+/* Déjà jouée depuis le lancement (page rechargée) : rien. */
+html:not(.opening) #opening {
+  display: none;
+}
+.opening-sheet {
+  position: absolute;
+  inset: 0;
+  background: var(--opening-canvas);
+}
+
+.opening-disc {
+  position: relative;
+  top: var(--opening-shift);
+  display: grid;
+  place-items: center;
+  width: var(--opening-size);
+  height: var(--opening-size);
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--opening-ink);
+  color: var(--opening-mark);
+  animation: opening-disc 260ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+.opening-disc svg {
+  width: 56%;
+  height: 56%;
+  overflow: visible;
+  fill: currentColor;
+}
+
+/*
+ * Les trois éclats du X arrivent chacun par sa diagonale, de derrière le bord du rond, et s'emboîtent avec un léger
+ * rebond : un ressort (amortissement 0,65, réponse 0,26 s, calculé par src/lib/spring.ts). Sans `linear()`, une courbe proche.
+ */
+.shard {
+  animation: opening-shard 440ms cubic-bezier(0.3, 1.35, 0.5, 1) both;
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  .shard {
+    animation-timing-function: linear(0, 0.07, 0.229, 0.422, 0.609, 0.769, 0.892, 0.979, 1.032, 1.06, 1.068, 1.064, 1.054, 1.041, 1.028, 1.017, 1.008, 1.002, 0.998, 0.996, 0.995, 0.996, 0.996, 0.997, 0.998, 0.999, 1);
+  }
+}
+.shard-main {
+  --from: -46px, -52px;
+}
+.shard-left {
+  --from: -44px, 52px;
+  animation-delay: 70ms;
+}
+.shard-right {
+  --from: 44px, -50px;
+  animation-delay: 120ms;
+}
+
+@keyframes opening-disc {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+}
+@keyframes opening-shard {
+  from {
+    transform: translate(var(--from));
+  }
+}
+
+/* Le système vient de montrer le logo entier : la page le reprend tel quel, sans le rejouer. */
+html.android-splash .opening-disc,
+html.android-splash .shard {
+  animation: none;
+}
+
+/* Mouvement réduit : le logo est là, immobile ; opening.ts le fond en un court fondu. */
+@media (prefers-reduced-motion: reduce) {
+  .opening-disc,
+  .shard {
+    animation: none;
+  }
+}

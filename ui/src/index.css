@@ -182,6 +182,12 @@
     width: 100%;
     height: 100%;
   }
+  /* Le dessin entier, plan et encre : c'est lui qui bouge au survol d'une carte et quand l'application s'ouvre. */
+  .poster-stage {
+    position: absolute;
+    inset: 0;
+    transition: transform 500ms var(--ease-settle);
+  }
   .poster-plan {
     fill: none;
     stroke: currentColor;
@@ -201,9 +207,10 @@
   .poster-ink svg {
     transform: translateX(calc(100% - var(--done)));
   }
+  /* À vitesse constante : les nouvelles du téléchargement arrivent dix fois par seconde, l'encre avance sans à-coup. */
   .poster-ink,
   .poster-ink svg {
-    transition: transform 420ms var(--ease-apple);
+    transition: transform 300ms linear;
     will-change: transform;
   }
   .poster-ink path {
@@ -240,13 +247,21 @@
     color: var(--ink);
     pointer-events: none;
   }
+  /* Comme l'encre de l'affiche : le cache avance, son texte recule d'autant et ne bouge donc pas. Deux translations, rien n'est repeint. */
   .meter-fill {
     position: absolute;
     inset: 0;
+    overflow: hidden;
     background: var(--ink);
     color: var(--surface);
-    clip-path: inset(0 calc(100% - var(--done, 0%)) 0 0);
-    transition: clip-path 420ms var(--ease-apple);
+    transform: translateX(calc(var(--done, 0%) - 100%));
+  }
+  .meter-fill > * {
+    transform: translateX(calc(100% - var(--done, 0%)));
+  }
+  .meter-fill,
+  .meter-fill > * {
+    transition: transform 300ms linear;
   }
   /* Durée inconnue : un reflet passe, sans prétendre savoir où on en est. */
   .meter[data-unknown]::after {
@@ -260,6 +275,57 @@
     .meter[data-unknown]::after {
       background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.12), transparent);
     }
+  }
+
+  /*
+   * Une carte de la bibliothèque répond au pointeur : elle se soulève à peine et son affiche s'approche ; à l'appui,
+   * elle s'enfonce (sauf si c'est son bouton qu'on presse). Que des transformations.
+   */
+  .card-live {
+    transition: transform 320ms var(--ease-settle);
+  }
+  @media (hover: hover) {
+    .card-live:hover {
+      transform: translateY(-2px);
+    }
+    .card-live:hover .poster-stage {
+      transform: scale(1.035);
+    }
+  }
+  .card-live:active:not(:has(button:active)) {
+    transform: scale(0.985);
+    transition-duration: 80ms;
+  }
+
+  /*
+   * « Ouvrir » : l'affiche s'approche puis se repose, comme si on entrait dedans, et un reflet la traverse.
+   * Fin d'installation : le même reflet, seul. Rien n'attend ces animations.
+   */
+  .poster[data-fx='launch'] .poster-stage {
+    animation: poster-launch 640ms var(--ease-settle) both;
+  }
+  .poster-sheen {
+    position: absolute;
+    inset: -20% auto -20% 0;
+    width: 45%;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 42%, transparent) 50%, transparent);
+    opacity: 0;
+    pointer-events: none;
+    animation: poster-sheen 820ms var(--ease-apple) both;
+  }
+
+  /* Première apparition de la bibliothèque : les cartes montent l'une après l'autre, une seule fois par lancement. */
+  .rise {
+    animation: rise 460ms var(--ease-settle) both;
+    animation-delay: calc(var(--i, 0) * 55ms);
+  }
+  /* Tant que l'ouverture couvre l'écran, elles attendent : on les voit partir. */
+  .opening .rise {
+    animation-play-state: paused;
+  }
+  /* Pendant que le logo de l'ouverture vole vers sa place, celui de la barre l'attend, caché. */
+  .opening-flight [data-brand] {
+    opacity: 0;
   }
 
   /* Interrupteur : le bouton glisse, la couleur suit */
@@ -355,6 +421,71 @@
   background: rgb(255 255 255 / 0.12);
 }
 
+/*
+ * D'une page à l'autre (View Transitions, quand le moteur les connaît ; sinon la page change d'un coup, comme avant).
+ * Seule la page bouge : l'ancienne s'efface, la nouvelle monte de quelques pixels. La barre ne bronche pas.
+ */
+main {
+  view-transition-name: page;
+}
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(page) {
+  animation: none;
+}
+::view-transition-old(root) {
+  display: none;
+}
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(page) {
+  animation: page-out 110ms var(--ease-apple) both;
+}
+::view-transition-new(page) {
+  animation: page-in 280ms var(--ease-settle) both;
+}
+/* Fenêtre étroite : l'ancienne page, défilée, passerait un instant par-dessus la barre du haut. */
+@media (width < 48rem) {
+  ::view-transition-old(page) {
+    display: none;
+  }
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes poster-launch {
+  35% {
+    transform: scale(1.06);
+  }
+}
+@keyframes poster-sheen {
+  from {
+    opacity: 1;
+    transform: translateX(-110%) skewX(-18deg);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(340%) skewX(-18deg);
+  }
+}
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -386,6 +517,20 @@
   }
   .meter[data-unknown]::after {
     content: none;
+  }
+  /* Ni délai ni déplacement : les cartes sont là, les reflets ne passent pas. */
+  .rise,
+  .poster[data-fx] .poster-stage {
+    animation: none !important;
+  }
+  .poster-sheen {
+    display: none;
+  }
+  .card-live,
+  .card-live:hover,
+  .card-live:active,
+  .card-live .poster-stage {
+    transform: none !important;
   }
 }
 

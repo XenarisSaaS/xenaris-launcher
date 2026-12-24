@@ -45,6 +45,10 @@ export function inkOf({ info, state }: App): number {
   return state.progress.phase === 'download' ? (progressOf(state) ?? 0) : 100;
 }
 
+/** Une installation ou une mise à jour vient de réussir : on travaillait, c'est là, et rien n'est à régler. Annulée ou ratée : non. */
+export const justInstalled = (before: AppState, after: AppState) =>
+  before.status === 'working' && (after.status === 'ready' || after.status === 'running') && Boolean(after.installed) && !after.problem;
+
 /** La dernière version n'a pas démarré, celle d'avant est revenue : `problem` l'explique jusqu'à la prochaine, mais l'application marche. */
 export const refused = ({ installed, latest, updatable, problem }: AppState) => Boolean(problem && installed && latest && !updatable && installed.version !== latest.version);
 

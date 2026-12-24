@@ -10,6 +10,7 @@ import { quietFrom } from '../lib/library.ts';
 import { fold, parseNotes } from '../lib/notes.ts';
 import { mobile } from '../pont.ts';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
+import { useAppEffects } from '../ui/effects.ts';
 import { MainButton } from '../ui/MainButton.tsx';
 import { Menu, type MenuItem } from '../ui/Menu.tsx';
 import { Poster } from '../ui/Poster.tsx';
@@ -100,13 +101,14 @@ function Hero({ app }: { app: App }) {
   const sent = useLaunched((s) => s.library.sent[info.id]);
   const side = sideButton(app, sent);
   const line = hint(app, { speed, settings, quietFrom: quiet, offline });
+  const effects = useAppEffects(app);
 
   // Un site n'a ni version ni nouveautés : son affiche prend toute la hauteur au lieu de finir dans le vide.
   const alone = info.kind === 'web' && !info.description && !app.state.problem;
 
   return (
     <header className={`@container relative ${alone ? '' : 'border-b border-line'}`}>
-      <Poster id={info.id} ink={inkOf(app)} className="hero-poster" />
+      <Poster id={info.id} ink={inkOf(app)} className="hero-poster" {...effects} />
       <div className={`${FRAME} relative flex flex-col justify-end pt-56 pb-9 ${alone ? 'min-h-[calc(100dvh-3rem)] md:min-h-dvh' : 'min-h-[clamp(27rem,64dvh,42rem)]'}`}>
         <h1 tabIndex={-1} className={`text-balance wrap-anywhere ${info.name.length > LONG ? 'title-hero-long line-clamp-4 max-w-xl pb-1' : 'title-hero'}`}>
           {info.name}
