@@ -50,7 +50,7 @@ export function Toggle({ label, hint, checked, onChange }: { label: string; hint
         aria-labelledby={`${id}-label`}
         aria-describedby={`${id}-hint`}
         onClick={() => void flip()}
-        className={`relative h-7.75 w-12.75 shrink-0 rounded-full transition-colors duration-200 focus-visible:rounded-full ${on ? 'bg-good' : 'bg-ink-3'}`}
+        className={`reach relative h-7.75 w-12.75 shrink-0 rounded-full transition-colors duration-200 focus-visible:rounded-full ${on ? 'bg-good' : 'bg-ink-3'}`}
       >
         <span className={`switch-thumb absolute top-0.5 left-0.5 size-6.75 rounded-full bg-white shadow-[0_3px_8px_rgb(0_0_0/0.15),0_1px_1px_rgb(0_0_0/0.16)] ${on ? 'translate-x-5' : ''}`} />
       </button>

@@ -201,7 +201,7 @@ function Token({ page }: { page: string }) {
   return (
     <form onSubmit={(e) => void submit(e)} noValidate className="mt-4">
       <p className="text-[15px]">
-        <button type="button" onClick={() => launcher.openGithub(page)} className="font-medium underline decoration-line underline-offset-4 hover:decoration-ink">
+        <button type="button" onClick={() => launcher.openGithub(page)} className="reach font-medium underline decoration-line underline-offset-4 hover:decoration-ink">
           Crée un jeton sur GitHub
         </button>
         , puis colle-le ici :

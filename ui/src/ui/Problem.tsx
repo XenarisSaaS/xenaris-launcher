@@ -13,7 +13,7 @@ export function Problem({ problem }: { problem: NonNullable<AppState['problem']>
       </p>
       {problem.detail && (
         <details className="mt-1.5 pl-4.5 text-[13px] text-ink-2">
-          <summary className="cursor-pointer rounded-md select-none hover:text-ink">Détail technique</summary>
+          <summary className="reach cursor-pointer rounded-md select-none hover:text-ink">Détail technique</summary>
           <p className="mt-1.5 max-h-40 overflow-y-auto rounded-[10px] bg-fill px-3 py-2 font-mono text-[12px] leading-relaxed wrap-anywhere whitespace-pre-wrap text-ink select-text">{problem.detail}</p>
         </details>
       )}
