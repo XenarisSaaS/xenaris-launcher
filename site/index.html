@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <!-- La page ne parle qu'à l'API publique de GitHub, sans compte ni cookie. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="Un seul endroit pour installer, ouvrir et garder à jour les applications de Xenaris. Windows, Android et Linux." />
+    <title>Xenaris Launcher</title>
+    <link rel="icon" type="image/svg+xml" href="icone.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <main>
+      <section class="hero" aria-labelledby="titre">
+        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="32" cy="32" r="32" />
+          <path transform="translate(16 16) scale(.32)" d="M49.9 67L38.5 53.4H30.4L0 89.6H30.4ZM100 10.5H69L53.1 27.9L68.9 45.9ZM0 10.5L33.6 49.1H41.9L56.2 66.2L53.4 71.2L68.7 89.6H100L31.1 10.5Z" />
+        </svg>
+        <h1 id="titre">Xenaris Launcher</h1>
+        <p class="lead">Un seul endroit pour installer, ouvrir et garder à jour les applications de Xenaris.</p>
+
+        <!-- Rempli par page.js : le bon fichier pour cet appareil, puis les autres. -->
+        <div id="telecharger" aria-live="polite" aria-busy="true">
+          <p class="wait">Recherche de la dernière version…</p>
+        </div>
+        <noscript><p>Cette page a besoin de JavaScript pour trouver la dernière version.</p></noscript>
+      </section>
+
+      <section aria-labelledby="applications">
+        <h2 id="applications">Les applications</h2>
+        <p class="hint">Installe le launcher, elles y sont toutes.</p>
+        <div id="liste" aria-live="polite" aria-busy="true">
+          <p class="wait">Lecture du catalogue…</p>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

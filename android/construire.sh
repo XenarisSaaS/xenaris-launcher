@@ -72,7 +72,8 @@ printf '<resources><string name="depot" translatable="false">%s</string></resour
 
 dire "Coquille"
 mapfile -t sources < <(find "$ici/src" "$travail/java" -name '*.java')
-javac --release 17 -Xlint:all -Werror -encoding UTF-8 -cp "$android" -d "$travail/classes" "${sources[@]}"
+# Sans « deprecation » : une plateforme Android plus récente en ajoute, et une version ne doit pas échouer pour ça.
+javac --release 17 -Xlint:all,-deprecation -Werror -encoding UTF-8 -cp "$android" -d "$travail/classes" "${sources[@]}"
 mapfile -t classes < <(find "$travail/classes" -name '*.class')
 java -cp "$outils/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$android" --output "$travail/dex" "${classes[@]}"
 (cd "$travail/dex" && zip -q -X "$travail/nu.apk" classes*.dex)

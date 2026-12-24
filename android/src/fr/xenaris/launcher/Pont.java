@@ -270,7 +270,7 @@ final class Pont {
         return trouves;
     }
 
-    @SuppressWarnings("deprecation") // avant Android 9, le numéro tient dans un int
+    /** Avant Android 9, le numéro tient dans un int. */
     private static long code(PackageInfo app) {
         return Build.VERSION.SDK_INT >= 28 ? app.getLongVersionCode() : app.versionCode;
     }

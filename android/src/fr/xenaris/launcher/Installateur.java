@@ -116,7 +116,7 @@ final class Installateur {
             attente.suite.finir(Regles.issue(statut, message), message);
         }
 
-        @SuppressWarnings("deprecation") // la forme typée n'existe qu'à partir d'Android 13
+        /** La forme typée n'existe qu'à partir d'Android 13. */
         private static Intent question(Intent reponse) {
             return reponse.getParcelableExtra(Intent.EXTRA_INTENT);
         }

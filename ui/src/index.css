@@ -270,6 +270,7 @@
   /* Au doigt : rien de plus petit que 44 px. */
   @media (pointer: coarse) {
     .pressable,
+    .menu-item,
     .sidebar-material :is(a, button) {
       min-width: 2.75rem;
       min-height: 2.75rem;

@@ -146,8 +146,8 @@ public final class Principale extends Activity {
         super.onDestroy();
     }
 
+    /** Le manifeste garde ce chemin-là, le même sur toutes les versions d'Android. */
     @Override
-    @SuppressWarnings("deprecation") // le manifeste garde ce chemin-là, le même sur toutes les versions
     public void onBackPressed() {
         page.evaluateJavascript(FERMER, ferme -> {
             if ("true".equals(ferme)) {
