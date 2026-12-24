@@ -27,6 +27,11 @@ un redémarrage du launcher. Pour un serveur Docker : les empreintes de ses imag
 nouvelle version a transformé les données, la commande `restore` du catalogue remet la copie d'avant (XenSecure en fait une avant chaque migration). Si rien
 ne redémarre, c'est dit tel quel, et rien n'est effacé. Chaque étape est notée avant de commencer : coupée, la mise à jour se finit plus tard.
 
+## Android
+La même interface, avec un moteur en TypeScript et une coquille Java (`android/`), plutôt que Tauri mobile : ni Gradle, ni Rust à compiler pour chaque
+processeur, et presque rien du moteur d'ordinateur (processus, archives, Docker, retour arrière) n'a de sens sur un téléphone, où Android installe,
+lance et arrête lui-même. Le prix : les règles du catalogue et les phrases de GitHub existent deux fois, avec les mêmes cas d'essai des deux côtés.
+
 ## Sécurité (non négociable)
 - Un fichier n'est exécuté qu'après vérification de l'empreinte `digest` (sha256) donnée par l'API GitHub, en HTTPS. Pas d'empreinte : pas d'installation.
 - Téléchargement dans `*.part`, renommé une fois vérifié. Archives : aucun chemin ne sort du dossier, aucun lien, taille décompressée bornée.

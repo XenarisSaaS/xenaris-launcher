@@ -41,6 +41,7 @@ Publie une version GitHub (ni brouillon, ni préversion) avec un de ces fichiers
 | Windows | `*-setup.exe` | installateur NSIS (celui de Tauri, par exemple), sans droits d'administrateur |
 | Windows, à défaut | `*.msi` | paquet extrait dans le dossier du launcher, sans rien installer dans Windows |
 | Windows, à défaut | `*.zip` avec `windows`, `win`, `win32`, `win64` ou `portable` dans le nom | un seul programme, ou un programme au nom du dépôt |
+| Android | `*.apk`, ni `debug` ni `unsigned` ; s'il y en a plusieurs, un par processeur (`arm64-v8a`…) ou `universal` | installé par Android, qui demande de confirmer la première fois |
 
 - **Processeur** : un nom qui n'en dit rien est pour x64. Sinon : `x86_64`, `x64` ou `amd64`, et `arm64` ou `aarch64`.
 - **Empreinte** : GitHub calcule le `digest` (sha256) de chaque fichier à son envoi. Un vieux fichier qui n'en a pas est refusé : envoie-le à nouveau.
@@ -64,6 +65,21 @@ npm run build       # fabrique les paquets de ton système
 
 L'interface est dans `ui/` (React), le reste dans `src-tauri/` (Rust). `ui/src/contrat.ts` dit comment ils se parlent. Le pourquoi est dans [PLAN.md](PLAN.md).
 
+### Android
+La même interface, dans une WebView. Le moteur est en TypeScript (`ui/src/mobile/`) ; `android/` est une petite coquille Java pour ce qu'une page ne sait
+pas faire : garder le jeton, télécharger, installer. Ni Gradle ni Android Studio : Java 17 et un SDK suffisent.
+
+```bash
+npm run verifier:android                            # essais, puis un APK signé avec une clé d'essai
+LAUNCHER_DEPOT=proprio/depot android/construire.sh  # l'APK, dans android/sortie/
+android/cle.sh proprio/depot                        # une seule fois : la clé des vraies versions, confiée aux secrets du dépôt
+```
+**Garde une copie de la clé** (`~/.config/xenaris`). Android n'accepte une mise à jour que signée par la même : perdue, il faut désinstaller partout. Sans clé
+dans les secrets, une version sort sans APK.
+
+### Page de téléchargement
+`site/`, publiée telle quelle à chaque changement. À activer une fois dans les réglages du dépôt : Pages, puis « GitHub Actions » comme source.
+
 ## Publier une version du launcher
 ```bash
 git tag v1.0.0 && git push origin v1.0.0
@@ -72,6 +88,10 @@ GitHub fabrique les paquets, les installe, les ouvre, puis les publie d'un coup.
 `publication` du dépôt : c'est là qu'on peut demander une validation.
 
 ## Limites
+- **Android demandera des auteurs vérifiés.** Google annonce pour mars 2027, dans tous les pays, le blocage des applications dont l'auteur n'est pas inscrit, sauf
+  réglage avancé sur le téléphone. Le launcher et chaque application devront l'être : [vérification des développeurs](https://developer.android.com/developer-verification).
+- Sur Android, les mises à jour se cherchent quand le launcher est ouvert. Elles se posent sans rien demander à partir d'Android 12, en Wi-Fi, si le launcher a
+  installé l'application ; sinon, un appui suffit. Les applications Docker n'y existent pas, et une version qui ne démarre pas ne revient pas en arrière.
 - **Installé par `.deb` ou `.rpm`, le launcher ne se met pas à jour lui-même** : prends l'`.AppImage` si tu veux ne plus y penser.
 - Une nouvelle version du launcher n'a pas de retour arrière. La CI l'installe et l'ouvre avant de la publier.
 - **Windows n'a été essayé que sous Wine**, sans la fenêtre. Pas de macOS.

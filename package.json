@@ -11,6 +11,7 @@
     "verifier": "npm run verifier:interface && npm run verifier:coquille",
     "verifier:interface": "npm run typecheck --prefix ui && npm run lint --prefix ui && npm test --prefix ui && npm run build --prefix ui",
     "verifier:coquille": "cd src-tauri && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked",
+    "verifier:android": "bash android/essais.sh && bash android/construire.sh --verifier",
     "dev": "npm run interface && tauri dev --no-dev-server",
     "build": "npm run interface && tauri build"
   },

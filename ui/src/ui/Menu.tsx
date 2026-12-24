@@ -25,7 +25,8 @@ export function Menu({ label, items, className, children }: { label: string; ite
   const place = (e: ToggleEvent) => {
     if (e.newState !== 'open' || !trigger.current || !menu.current) return;
     const box = trigger.current.getBoundingClientRect();
-    const height = 10 + items.reduce((sum, item) => sum + (item.blocked ? 52 : 36), 0);
+    const line = matchMedia('(pointer: coarse)').matches ? 44 : 36;
+    const height = 10 + items.reduce((sum, item) => sum + (item.blocked ? 52 : line), 0);
     const left = Math.max(MARGIN, Math.min(box.left, window.innerWidth - WIDTH - MARGIN));
     const below = box.bottom + MARGIN + height < window.innerHeight || box.top < height;
     Object.assign(menu.current.style, {

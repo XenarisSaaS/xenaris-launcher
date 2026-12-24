@@ -1,4 +1,4 @@
-/** Le pont vers la coquille Rust : seul fichier qui connaît Tauri. Dans un navigateur, la démonstration prend sa place. */
+/** Le pont vers la coquille Rust : seul fichier qui connaît Tauri. Sur Android, mobile/ prend sa place ; dans un navigateur, la démonstration. */
 import { invoke, isTauri, type InvokeArgs } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { ACCOUNT, APP_STATE, APPS, type AppState, type Commands } from './contrat.ts';
@@ -38,5 +38,13 @@ const tauri: Bridge = {
   },
 };
 
+/** L'application Android : sa coquille pose cet objet dans la page, et le moteur est en TypeScript (mobile/). */
+export const mobile = 'XenarisAndroid' in globalThis;
+
 /** Choisi à l'exécution : dans le vrai programme, la démonstration n'est jamais chargée. */
-export const connect = async (): Promise<Bridge> => (isTauri() ? tauri : (await import('./demo.ts')).demo());
+export const connect = async (): Promise<Bridge> => {
+  if (isTauri()) return tauri;
+  if (!mobile) return (await import('./demo.ts')).demo();
+  const [{ createMobile }, { coquille }] = await Promise.all([import('./mobile/moteur.ts'), import('./mobile/natif.ts')]);
+  return createMobile(coquille());
+};

@@ -8,6 +8,7 @@ import { buttonClass } from '../lib/classes.ts';
 import { longDate, size, timeAgo, version } from '../lib/format.ts';
 import { quietFrom } from '../lib/library.ts';
 import { fold, parseNotes } from '../lib/notes.ts';
+import { mobile } from '../pont.ts';
 import { ConfirmDialog } from '../ui/ConfirmDialog.tsx';
 import { MainButton } from '../ui/MainButton.tsx';
 import { Menu, type MenuItem } from '../ui/Menu.tsx';
@@ -164,7 +165,9 @@ function AppMenu({ app }: { app: App }) {
         message={
           info.kind === 'docker'
             ? 'Ses conteneurs sont arrêtés et retirés. Tes données sont gardées dans Docker : tu les retrouveras en la réinstallant.'
-            : 'Elle est retirée de cet ordinateur. Elle reste dans ta bibliothèque : tu pourras la réinstaller d’un clic.'
+            : mobile
+              ? 'Android te le demandera aussi, puis effacera ses données. Elle reste dans ta bibliothèque : tu pourras la réinstaller.'
+              : 'Elle est retirée de cet ordinateur. Elle reste dans ta bibliothèque : tu pourras la réinstaller d’un clic.'
         }
         confirm="Désinstaller"
       />
