@@ -4,7 +4,7 @@
 /// Dans les tests seulement : un endroit où le programme peut être coupé net, comme par une panne de courant (scenarios.rs).
 macro_rules! etape {
     ($nom:literal) => {
-        #[cfg(test)]
+        #[cfg(all(test, target_os = "linux"))]
         crate::essais::coupure($nom);
     };
 }
@@ -16,7 +16,7 @@ mod commandes;
 mod contrat;
 mod docker;
 mod donnees;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod essais;
 mod fichiers;
 mod github;

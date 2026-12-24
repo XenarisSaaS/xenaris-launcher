@@ -253,7 +253,7 @@ impl Moteur {
             }
             permis(info, suivi)?;
             suivi.action = Some(Action { annuler, visible, annulable: true, progres: None });
-            suivi.probleme = None;
+            (suivi.probleme, suivi.de_recherche) = (None, false);
             info.clone()
         };
         let reservation = Reservation { moteur: self.clone(), id: id.to_owned(), annule };

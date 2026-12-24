@@ -722,3 +722,22 @@ fn application_docker() {
     assert!(demandes().contains(&format!("compose -p {SERVEUR} down\n")) && !demandes().contains(" -v"));
     assert!(projet.join(".env").exists());
 }
+
+/// Avec une vraie AppImage, qui ouvre une vraie fenêtre : `APPIMAGE_ESSAI=… xvfb-run cargo test -- --ignored vraie_appimage`.
+#[test]
+#[ignore = "demande une AppImage et un écran"]
+fn vraie_appimage() {
+    let monde = Monde::new();
+    monde.publier("v1.0.0", "");
+    monde.publie.lock().unwrap().fichiers[1].1 = fs::read(std::env::var("APPIMAGE_ESSAI").unwrap()).unwrap();
+    let moteur = monde.moteur();
+    moteur.installer(APP).unwrap();
+    assert_eq!((fini(&moteur, APP).status, etat(&moteur, APP).problem), (Status::Ready, None));
+    block_on(moteur.lancer(APP)).unwrap();
+    std::thread::sleep(Duration::from_secs(8));
+    assert_eq!((etat(&moteur, APP).status, etat(&moteur, APP).problem), (Status::Running, None));
+    let debut = Instant::now();
+    block_on(moteur.arreter(APP)).unwrap();
+    println!("arrêtée en {:?}", debut.elapsed());
+    assert_eq!((etat(&moteur, APP).status, etat(&moteur, APP).problem), (Status::Ready, None));
+}

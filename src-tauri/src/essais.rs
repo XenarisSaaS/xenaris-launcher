@@ -29,7 +29,6 @@ pub fn attendre(mut condition: impl FnMut() -> bool) {
 }
 
 /// Un programme exécutable : un script de quelques lignes.
-#[cfg(unix)]
 pub fn script(dossier: &Path, nom: &str, corps: &str) -> PathBuf {
     let chemin = dossier.join(nom);
     std::fs::write(&chemin, format!("#!/bin/sh\n{corps}\n")).unwrap();

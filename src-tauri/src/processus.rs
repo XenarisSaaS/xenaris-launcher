@@ -221,3 +221,19 @@ mod tests {
         assert_eq!(fs::metadata(&journal).unwrap().len(), 0);
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrete_un_programme() {
+        let mut enfant = Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
+        let processus = Processus::de(enfant.id()).unwrap();
+        assert!(processus.vivant() && processus.marque.eq_ignore_ascii_case("ping.exe"), "{processus:?}");
+        processus.arreter(Duration::from_millis(500));
+        assert!(!processus.vivant());
+        enfant.wait().unwrap();
+        assert_eq!(Processus::de(u32::MAX), None);
+    }
+}

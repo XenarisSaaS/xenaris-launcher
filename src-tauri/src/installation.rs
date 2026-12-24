@@ -475,4 +475,21 @@ mod tests {
         assert!(!est_nsis(&chemin).unwrap());
         assert!(matches!(installateur(&chemin, dossier.path()), Err(Echec::Probleme(_))));
     }
+
+    /// Avec un vrai installateur : `INSTALLATEUR=…-setup.exe cargo test -- --ignored vrai_installateur`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "demande un installateur NSIS"]
+    fn vrai_installateur() {
+        let racine = tempfile::tempdir().unwrap();
+        let place = Place::new(&racine.path().join("un dossier"), "essai");
+        let dossier = place.nouveau("1.0").unwrap();
+        let recu = PathBuf::from(std::env::var("INSTALLATEUR").unwrap());
+        let (_garde, annule) = watch::channel(false);
+        let programme = place.remplir(Format::Nsis, &recu, &dossier, &["XenSecure"], &annule).unwrap();
+        println!("{programme} : {} octets", taille(&place.chemin(&dossier)));
+        assert!(place.chemin(&dossier).join(&programme).is_file());
+        desinstallateur(&place.chemin(&dossier));
+        assert!(!place.chemin(&dossier).join(&programme).exists());
+    }
 }
