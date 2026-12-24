@@ -19,6 +19,10 @@ struct Faux {
     comptes: Vec<(&'static str, bool)>,
     /// Combien de fois répondre « pas encore tapé ».
     attente: u32,
+    /// Ce que GitHub répond à la place, pour une adresse : le code, et ses en-têtes.
+    panne: Option<(&'static str, &'static str, &'static str)>,
+    /// Le renouvellement prend son temps.
+    lent: Duration,
 }
 
 struct Monde {
@@ -36,12 +40,15 @@ fn ligne(id: &str, depot: &str) -> Value {
 
 impl Monde {
     fn new(catalogue: Value) -> Self {
-        let faux = Arc::new(Mutex::new(Faux { catalogue, comptes: vec![(PREMIER, true)], attente: 1 }));
+        let faux = Arc::new(Mutex::new(Faux { catalogue, comptes: vec![(PREMIER, true)], attente: 1, panne: None, lent: Duration::ZERO }));
         let source = faux.clone();
         let serveur = Serveur::new(move |demande, vers| {
             let mut faux = source.lock().unwrap();
             let donne = demande.lines().find_map(|l| l.strip_prefix("authorization: bearer "));
             let compte = faux.comptes.iter().find(|(jeton, _)| Some(jeton.to_lowercase().as_str()) == donne).copied();
+            if let Some((_, code, en_tetes)) = faux.panne.filter(|(chemin, ..)| demande.split(' ').nth(1) == Some(chemin)) {
+                return reponse(vers, code, en_tetes, b"{}");
+            }
             if donne.is_some() && compte.is_none() {
                 return reponse(vers, "401 Unauthorized", "", b"{}");
             }
@@ -67,7 +74,8 @@ impl Monde {
                     dire(json!({ "device_code": "secret", "user_code": "ABCD-1234", "verification_uri": page, "expires_in": 900, "interval": 0 }));
                 }
                 "POST /login/oauth/access_token" if demande.contains("refresh_token") => {
-                    let bon = demande.contains(SUITE);
+                    let (bon, lent) = (demande.contains(SUITE), faux.lent);
+                    std::thread::sleep(lent);
                     faux.comptes = vec![(SECOND, true)];
                     dire(if bon { json!({ "access_token": SECOND, "refresh_token": SUITE }) } else { json!({ "error": "bad_refresh_token" }) });
                 }
@@ -156,6 +164,8 @@ fn catalogue_abime_ou_repris() {
     block_on(moteur.relire_catalogue()).unwrap();
     monde.faux.lock().unwrap().catalogue = json!("pas un catalogue");
     assert!(matches!(block_on(moteur.relire_catalogue()), Err(Erreur::Reponse(_))));
+    monde.faux.lock().unwrap().catalogue = json!({});
+    assert!(matches!(block_on(moteur.relire_catalogue()), Err(Erreur::Reponse(_))));
     assert_eq!(ids(&moteur), ["une"]);
     // Ajoutée par l'utilisateur, puis publiée par l'administrateur : une seule fois, et plus retirable.
     block_on(moteur.ajouter("exemple.fr")).unwrap();
@@ -184,11 +194,35 @@ fn se_connecter_par_code_puis_renouveler() {
     assert_eq!(monde.coffre.jeton().as_deref(), Some(SECOND));
     assert!(moteur.compte().is_some());
 
+    // GitHub en panne, ou trop de demandes : on reste connecté.
+    monde.faux.lock().unwrap().comptes.clear();
+    monde.faux.lock().unwrap().panne = Some(("/login/oauth/access_token", "503 Service Unavailable", ""));
+    assert!(matches!(block_on(moteur.reconnaitre()), Err(Erreur::Reponse(_))));
+    monde.faux.lock().unwrap().comptes.push((SECOND, true));
+    monde.faux.lock().unwrap().panne = Some(("/user", "403 Forbidden", "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1\r\n"));
+    assert!(matches!(block_on(moteur.reconnaitre()), Err(Erreur::Limite(_))));
+    assert!(moteur.compte().is_some() && monde.coffre.jeton().is_some());
+    monde.faux.lock().unwrap().panne = None;
+
+    // Il se déconnecte pendant un renouvellement : la réponse en retard ne le reconnecte pas.
+    monde.faux.lock().unwrap().comptes.clear();
+    monde.faux.lock().unwrap().lent = Duration::from_millis(400);
+    let (en_vol, autre) = (moteur.clone(), moteur.clone());
+    let en_vol = std::thread::spawn(move || block_on(en_vol.reconnaitre()));
+    std::thread::sleep(Duration::from_millis(150));
+    block_on(autre.enregistrer_jeton(String::new())).unwrap();
+    let _ = en_vol.join().unwrap();
+    assert_eq!((monde.coffre.jeton(), monde.suite.jeton()), (None, None));
+    monde.coffre.enregistrer(SECOND).unwrap();
+
     // Déconnecté depuis GitHub : le launcher le dit, et l'administration se ferme.
     monde.suite.enregistrer("").unwrap();
     monde.faux.lock().unwrap().comptes.clear();
     assert_eq!(block_on(moteur.reconnaitre()), Err(Erreur::JetonRefuse));
     assert_eq!(moteur.compte(), None);
+    // Ce qui est public reste lisible, sans jeton : le catalogue, et les mises à jour du launcher.
+    block_on(moteur.actualiser_catalogue()).unwrap();
+    assert!(monde.coffre.jeton().is_some() && block_on(moteur.github.derniere("a/une")).is_ok());
 
     // Aucun de ces secrets dans les fichiers.
     for fichier in ["catalogue.json", "compte.json", "versions.json"] {
@@ -227,6 +261,7 @@ fn administrer_depuis_l_interface() {
     assert_eq!(ecrire("repos/xenaris/launcher/contents/catalogue.json").unwrap_err(), "GitHub t’a déconnecté. Reconnecte-toi dans les réglages.");
     block_on(moteur.enregistrer_jeton(PREMIER.into())).unwrap();
     assert!(ecrire("repos/xenaris/launcher/collaborators/pirate").is_err());
+    assert!(ecrire("repos/xenaris/launcher/contents/src-tauri/src/lib.rs").is_err());
     assert_eq!(ecrire("repos/xenaris/launcher/contents/catalogue.json").unwrap().status, 200);
     block_on(moteur.actualiser_catalogue()).unwrap();
     assert_eq!(ids(&moteur), ["une"]);

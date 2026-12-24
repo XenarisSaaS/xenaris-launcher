@@ -93,10 +93,6 @@ impl Erreur {
     pub fn du_depot(&self) -> bool {
         matches!(self, Self::Introuvable { .. } | Self::SansVersion)
     }
-
-    fn est_une_limite(&self) -> bool {
-        matches!(self, Self::Limite(_))
-    }
 }
 
 impl From<Erreur> for Problem {
@@ -162,6 +158,10 @@ pub struct Github {
     /// L'identifiant public de l'application GitHub (catalogue). Vide : pas de connexion par code, donc rien à renouveler.
     client: Mutex<String>,
     renouvellement: tokio::sync::Mutex<()>,
+    /// Tenu le temps d'écrire dans les coffres : une réponse en retard ne défait pas une déconnexion.
+    ecriture: Mutex<()>,
+    /// Le jeton dont GitHub ne veut plus. Il ne part plus : ce qui est public reste lisible, mises à jour du launcher comprises.
+    refuse: Mutex<Option<String>>,
     /// Les dernières réponses, avec leur ETag : redemander ce qui n'a pas changé ne coûte rien avec un jeton, et la bibliothèque
     /// s'affiche tout de suite, même hors ligne.
     connues: Mutex<HashMap<String, Connue>>,
@@ -178,7 +178,8 @@ impl Github {
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         let connues = Mutex::new(donnees::lire(&fichier));
-        Ok(Self { http, api, site, coffre, suite, client: Mutex::default(), renouvellement: tokio::sync::Mutex::default(), connues, fichier })
+        let (client, renouvellement, ecriture, refuse) = Default::default();
+        Ok(Self { http, api, site, coffre, suite, client, renouvellement, ecriture, refuse, connues, fichier })
     }
 
     /// Ce qu'on savait à la dernière recherche.
@@ -244,8 +245,10 @@ impl Github {
             let reponse = self.demander(self.adresse(chemin)?, "application/vnd.github+json", None).await?;
             match reponse.status() {
                 StatusCode::OK => serde_json::from_slice(&lire(reponse).await?).map(Some).map_err(|e| Erreur::Reponse(e.to_string())),
-                StatusCode::NOT_FOUND | StatusCode::FORBIDDEN => Ok(None),
-                code => Err(self.refus(code, reponse.headers())),
+                code => match self.refus(code, reponse.headers()) {
+                    Erreur::Introuvable { .. } => Ok(None),
+                    refus => Err(refus), // une limite de demandes n'est pas une réponse sur le compte
+                },
             }
         };
         let login = lu("user").await?.and_then(|u| Some(u["login"].as_str()?.to_owned())).ok_or(Erreur::JetonRefuse)?;
@@ -267,7 +270,7 @@ impl Github {
 
     /// Attend que le code soit tapé, puis range la connexion dans le coffre.
     pub async fn attendre_le_code(&self, code: &Code) -> Result<(), Problem> {
-        let client = self.client.lock().unwrap().clone();
+        let (client, avant) = (self.client.lock().unwrap().clone(), self.coffre.jeton());
         let demande = json!({ "client_id": client, "device_code": code.device_code, "grant_type": "urn:ietf:params:oauth:grant-type:device_code" });
         let (fin, mut pause) = (Instant::now() + Duration::from_secs(code.expires_in), Duration::from_secs(code.interval));
         while Instant::now() < fin {
@@ -278,7 +281,7 @@ impl Github {
                 Err(erreur) => return Err(erreur.into()),
             };
             match jetons.error.as_str() {
-                "" if !jetons.access_token.is_empty() => return self.ranger(&jetons),
+                "" if !jetons.access_token.is_empty() => return self.ranger(&jetons, avant.as_deref()),
                 "authorization_pending" => {}
                 "slow_down" => pause += Duration::from_secs(5),
                 "access_denied" => return Err(Problem::dire("Tu as refusé la connexion sur GitHub.")),
@@ -289,24 +292,45 @@ impl Github {
         Err(Problem::dire("Le code a expiré. Recommence pour en avoir un nouveau."))
     }
 
-    fn ranger(&self, jetons: &Jetons) -> Result<(), Problem> {
+    /// Le jeton qui part avec les demandes.
+    fn jeton(&self) -> Option<String> {
+        self.coffre.jeton().filter(|jeton| self.refuse.lock().unwrap().as_ref() != Some(jeton))
+    }
+
+    /// Un jeton collé, ou rien pour se déconnecter.
+    pub fn garder(&self, jeton: &str) -> Result<(), Problem> {
+        let _ecriture = self.ecriture.lock().unwrap();
+        *self.refuse.lock().unwrap() = None;
+        self.suite.enregistrer("")?;
+        self.coffre.enregistrer(jeton)
+    }
+
+    /// Range une connexion par code, si le jeton est encore celui d'`avant` : sinon, l'utilisateur en a décidé autrement entre-temps.
+    fn ranger(&self, jetons: &Jetons, avant: Option<&str>) -> Result<(), Problem> {
+        let _ecriture = self.ecriture.lock().unwrap();
+        if self.coffre.jeton().as_deref() != avant {
+            return Ok(());
+        }
         self.suite.enregistrer(&jetons.refresh_token)?;
         self.coffre.enregistrer(&jetons.access_token)
     }
 
-    /// GitHub refuse le jeton : s'il venait d'un code, il a sans doute fini ses huit heures. Vrai s'il y en a un nouveau.
-    async fn renouveler(&self, refuse: &str) -> bool {
+    /// GitHub refuse ce jeton. S'il venait d'un code, il a sans doute fini ses huit heures : on le renouvelle. Sinon, il ne partira plus.
+    async fn remplacer(&self, refuse: String, deja_renouvele: bool) -> Result<(), Erreur> {
         let _un_seul = self.renouvellement.lock().await;
-        if self.coffre.jeton().is_some_and(|jeton| jeton != refuse) {
-            return true; // une autre demande vient de le faire
+        if self.coffre.jeton().as_ref() != Some(&refuse) {
+            return Ok(()); // une autre demande, ou l'utilisateur, vient de le faire
         }
         let client = self.client.lock().unwrap().clone();
-        let Some(suite) = self.suite.jeton().filter(|_| !client.is_empty()) else { return false };
-        let demande = json!({ "client_id": client, "grant_type": "refresh_token", "refresh_token": suite });
-        match self.poster::<Jetons>("login/oauth/access_token", demande).await {
-            Ok(jetons) if !jetons.access_token.is_empty() => self.ranger(&jetons).is_ok(),
-            _ => false,
+        if let Some(suite) = self.suite.jeton().filter(|_| !client.is_empty() && !deja_renouvele) {
+            let demande = json!({ "client_id": client, "grant_type": "refresh_token", "refresh_token": suite });
+            let jetons: Jetons = self.poster("login/oauth/access_token", demande).await?; // injoignable : rien n'est décidé
+            if !jetons.access_token.is_empty() {
+                return self.ranger(&jetons, Some(&refuse)).map_err(|p| Erreur::Reponse(p.message));
+            }
         }
+        *self.refuse.lock().unwrap() = Some(refuse);
+        Ok(())
     }
 
     async fn poster<T: serde::de::DeserializeOwned>(&self, chemin: &str, corps: Value) -> Result<T, Erreur> {
@@ -321,29 +345,31 @@ impl Github {
     // ---------------------------------------------------------------- L'administration
 
     /// Une demande de la page Administration, faite avec le compte connecté. Le jeton reste ici ; `permis` borne ce qu'elle peut faire.
-    pub async fn appeler(&self, methode: &str, chemin: &str, corps: Option<Value>) -> Result<(u16, Value), Erreur> {
-        if !permis(methode, chemin, corps.as_ref()) {
+    pub async fn appeler(&self, methode: &str, chemin: &str, corps: Option<Value>, catalogue: Option<&str>) -> Result<(u16, Value), Erreur> {
+        if !permis(methode, chemin, corps.as_ref(), catalogue) {
             return Err(Erreur::Reponse(format!("demande refusée par le launcher : {methode} {chemin}")));
         }
         let adresse = self.adresse(chemin)?;
         let reponse = if methode == "GET" {
             self.demander(adresse, "application/vnd.github+json", None).await?
         } else {
-            let methode = if methode == "PUT" { Method::PUT } else { Method::POST };
-            let envoyer = async || {
-                let demande = self.http.request(methode.clone(), adresse.clone()).header(ACCEPT, "application/vnd.github+json");
-                let demande = demande.header("X-GitHub-Api-Version", "2022-11-28").json(&corps);
-                let jeton = self.coffre.jeton().unwrap_or_default();
-                Ok::<_, Erreur>((demande.bearer_auth(&jeton).send().await?, jeton))
-            };
-            let (reponse, jeton) = envoyer().await?;
-            if reponse.status() == StatusCode::UNAUTHORIZED && self.renouveler(&jeton).await { envoyer().await?.0 } else { reponse }
+            let mut renouvele = false;
+            loop {
+                let jeton = self.jeton().ok_or(Erreur::JetonRefuse)?;
+                let demande = self.http.request(if methode == "PUT" { Method::PUT } else { Method::POST }, adresse.clone());
+                let demande = demande.header(ACCEPT, "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28").json(&corps);
+                let reponse = demande.bearer_auth(&jeton).send().await?;
+                if reponse.status() != StatusCode::UNAUTHORIZED {
+                    break reponse;
+                }
+                self.remplacer(jeton, std::mem::replace(&mut renouvele, true)).await?;
+            }
         };
         let code = reponse.status();
-        if code == StatusCode::UNAUTHORIZED || self.refus(code, reponse.headers()).est_une_limite() {
-            return Err(self.refus(code, reponse.headers()));
+        match self.refus(code, reponse.headers()) {
+            refus @ (Erreur::JetonRefuse | Erreur::Limite(_)) => Err(refus),
+            _ => Ok((code.as_u16(), serde_json::from_slice(&lire(reponse).await?).unwrap_or(Value::Null))),
         }
-        Ok((code.as_u16(), serde_json::from_slice(&lire(reponse).await?).unwrap_or(Value::Null)))
     }
 
     fn adresse(&self, chemin: &str) -> Result<Url, Erreur> {
@@ -353,11 +379,12 @@ impl Github {
     /// Suit les redirections. Le jeton (et l'ETag) n'accompagnent que les demandes faites à l'API elle-même.
     async fn demander(&self, mut adresse: Url, format: &str, etag: Option<&str>) -> Result<Response, Erreur> {
         let mut renouvele = false;
-        for _ in 0..6 {
+        for _ in 0..8 {
             let mut demande = self.http.get(adresse.clone()).header(ACCEPT, format);
-            let jeton = self.coffre.jeton().filter(|_| adresse.origin() == self.api.origin());
+            let mut jeton = None;
             if adresse.origin() == self.api.origin() {
                 demande = demande.header("X-GitHub-Api-Version", "2022-11-28");
+                jeton = self.jeton();
                 if let Some(jeton) = &jeton {
                     demande = demande.bearer_auth(jeton);
                 }
@@ -366,10 +393,9 @@ impl Github {
                 }
             }
             let reponse = demande.send().await?;
-            if let Some(jeton) = jeton.filter(|_| reponse.status() == StatusCode::UNAUTHORIZED && !std::mem::replace(&mut renouvele, true))
-                && self.renouveler(&jeton).await
-            {
-                continue;
+            if let Some(jeton) = jeton.filter(|_| reponse.status() == StatusCode::UNAUTHORIZED) {
+                self.remplacer(jeton, std::mem::replace(&mut renouvele, true)).await?;
+                continue; // avec le nouveau jeton, ou sans
             }
             if !reponse.status().is_redirection() || reponse.status() == StatusCode::NOT_MODIFIED {
                 return Ok(reponse);
@@ -390,7 +416,7 @@ impl Github {
         match (code.as_u16(), limite) {
             (403 | 429, Some(secondes)) => Erreur::Limite(secondes.div_ceil(60).max(1)),
             (401, _) => Erreur::JetonRefuse,
-            (403 | 404, _) => Erreur::Introuvable { jeton: self.coffre.jeton().is_some() },
+            (403 | 404, _) => Erreur::Introuvable { jeton: self.jeton().is_some() },
             _ => Erreur::Reponse(format!("code {code}")),
         }
     }
@@ -416,22 +442,35 @@ async fn lire(mut reponse: Response) -> Result<Vec<u8>, Erreur> {
     Ok(contenu)
 }
 
-/// Ce que la page Administration a le droit de demander : lire, écrire un fichier, ouvrir une branche et une pull request. Rien d'autre
-/// (ni effacer un dépôt, ni toucher à ses réglages), même si l'interface le demandait.
-fn permis(methode: &str, chemin: &str, corps: Option<&Value>) -> bool {
+/// Où la page Administration prépare la publication d'un projet. Rien n'y change avant que la pull request soit fusionnée.
+const BRANCHE: &str = "xenaris/publication";
+const WORKFLOW: &str = ".github/workflows/xenaris.yml";
+
+/// Ce que la page Administration a le droit de demander : lire, écrire le catalogue, et proposer un workflow par une pull request. Rien
+/// d'autre, même si l'interface le demandait : ni un autre fichier, ni une autre branche, ni une étiquette, ni les réglages d'un dépôt.
+fn permis(methode: &str, chemin: &str, corps: Option<&Value>, catalogue: Option<&str>) -> bool {
     let simple = chemin.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./?=&%,:".contains(&c));
     let (route, _) = chemin.split_once('?').unwrap_or((chemin, ""));
     if !simple || route.split('/').any(|m| m.is_empty() || m == "." || m == ".." || m.to_ascii_lowercase().contains("%2")) {
         return false;
     }
+    let champ = |nom: &str| corps.and_then(|c| c[nom].as_str()).unwrap_or_default();
     if chemin == "graphql" {
-        let question = corps.and_then(|c| c["query"].as_str()).unwrap_or_default();
-        return methode == "POST" && question.trim_start().starts_with("query") && !question.contains("mutation");
+        return methode == "POST" && champ("query").trim_start().starts_with("query") && !champ("query").contains("mutation");
     }
-    let morceaux: Vec<_> = route.split('/').collect();
-    let ["repos", proprietaire, nom, suite @ ..] = &morceaux[..] else { return false };
-    crate::bibliotheque::depot_valide(&format!("{proprietaire}/{nom}"))
-        && matches!((methode, suite), ("GET", [] | ["contents" | "git" | "pulls", ..]) | ("PUT", ["contents", _, ..]) | ("POST", ["git", "refs"] | ["pulls"]))
+    let mut morceaux = route.splitn(4, '/');
+    let (Some("repos"), Some(proprietaire), Some(nom), suite) = (morceaux.next(), morceaux.next(), morceaux.next(), morceaux.next()) else { return false };
+    let depot = format!("{proprietaire}/{nom}");
+    crate::bibliotheque::depot_valide(&depot)
+        && match (methode, suite) {
+            ("GET", None) => true,
+            ("GET", Some(suite)) => suite == "pulls" || ["contents/", "git/"].iter().any(|debut| suite.starts_with(debut)),
+            ("PUT", Some("contents/catalogue.json")) => catalogue == Some(depot.as_str()) && champ("branch").is_empty(),
+            ("PUT", Some(suite)) => suite.strip_prefix("contents/") == Some(WORKFLOW) && champ("branch") == BRANCHE,
+            ("POST", Some("git/refs")) => champ("ref").strip_prefix("refs/heads/") == Some(BRANCHE),
+            ("POST", Some("pulls")) => champ("head") == BRANCHE,
+            _ => false,
+        }
 }
 
 #[cfg(test)]
@@ -440,43 +479,52 @@ mod tests {
 
     #[test]
     fn administration_bornee() {
-        let question = |texte: &str| Some(json!({ "query": texte }));
-        for (methode, chemin) in [
-            ("GET", "repos/a/b"),
-            ("GET", "repos/a/b.c/contents/catalogue.json"),
-            ("GET", "repos/a/b/git/trees/main?recursive=1"),
-            ("GET", "repos/a/b/git/ref/heads/main"),
-            ("GET", "repos/a/b/pulls?head=a:xenaris"),
-            ("PUT", "repos/a/b/contents/.github/workflows/publier.yml"),
-            ("POST", "repos/a/b/git/refs"),
-            ("POST", "repos/a/b/pulls"),
+        let permis = |methode: &str, chemin: &str, corps: Value| permis(methode, chemin, Some(&corps), Some("a/launcher"));
+        let rien = || json!({});
+        for (methode, chemin, corps) in [
+            ("GET", "repos/a/b", rien()),
+            ("GET", "repos/a/launcher/contents/catalogue.json", rien()),
+            ("GET", "repos/a/b/contents/.github/workflows/xenaris.yml?ref=xenaris/publication", rien()),
+            ("GET", "repos/a/b/git/trees/main?recursive=1", rien()),
+            ("GET", "repos/a/b/git/ref/heads/main", rien()),
+            ("GET", "repos/a/b/pulls?state=open&head=a:xenaris/publication", rien()),
+            ("PUT", "repos/a/launcher/contents/catalogue.json", json!({ "content": "", "sha": "1" })),
+            ("PUT", "repos/a/b/contents/.github/workflows/xenaris.yml", json!({ "branch": BRANCHE })),
+            ("POST", "repos/a/b/git/refs", json!({ "ref": "refs/heads/xenaris/publication" })),
+            ("POST", "repos/a/b/pulls", json!({ "head": BRANCHE })),
+            ("POST", "graphql", json!({ "query": "query { viewer { login } }" })),
         ] {
-            assert!(permis(methode, chemin, None), "{methode} {chemin}");
+            assert!(permis(methode, chemin, corps), "{methode} {chemin}");
         }
-        assert!(permis("POST", "graphql", question("query { viewer { login } }").as_ref()));
-        for (methode, chemin) in [
-            ("DELETE", "repos/a/b"),
-            ("PATCH", "repos/a/b"),
-            ("PUT", "repos/a/b/collaborators/x"),
-            ("PUT", "repos/a/b/pulls/1/merge"),
-            ("PUT", "repos/a/b/contents"),
-            ("POST", "repos/a/b/hooks"),
-            ("GET", "repos/a/b/actions/secrets"),
-            ("GET", "repos/a/../../user"),
-            ("GET", "repos/a/b/contents/%2e%2e/%2E%2e/hooks"),
-            ("GET", "repos/a/b/contents/..%2Fhooks"),
-            ("GET", "user/emails"),
-            ("GET", "https://pirate.example/repos/a/b"),
-            ("GET", "//pirate.example/repos/a/b"),
-            ("GET", "/repos/a/b"),
-            ("GET", "graphql"),
-            ("POST", "graphql"),
-            ("GET", "repos/a/b c"),
+        for (methode, chemin, corps) in [
+            ("DELETE", "repos/a/b", rien()),
+            ("PATCH", "repos/a/b", rien()),
+            ("PUT", "repos/a/b/collaborators/x", rien()),
+            ("PUT", "repos/a/b/pulls/1/merge", rien()),
+            ("PUT", "repos/a/b/contents/catalogue.json", rien()),
+            ("PUT", "repos/a/launcher/contents/catalogue.json", json!({ "branch": "autre" })),
+            ("PUT", "repos/a/launcher/contents/src-tauri/src/lib.rs", rien()),
+            ("PUT", "repos/a/b/contents/.github/workflows/xenaris.yml", rien()),
+            ("PUT", "repos/a/b/contents/.github/workflows/ci.yml", json!({ "branch": BRANCHE })),
+            ("POST", "repos/a/launcher/git/refs", json!({ "ref": "refs/tags/v99.0.0" })),
+            ("POST", "repos/a/b/git/refs", json!({ "ref": "refs/heads/main" })),
+            ("POST", "repos/a/b/pulls", json!({ "head": "pirate:main" })),
+            ("POST", "repos/a/b/hooks", rien()),
+            ("GET", "repos/a/b/actions/secrets", rien()),
+            ("GET", "repos/a/../../user", rien()),
+            ("GET", "repos/a/b/contents/%2e%2e/%2E%2e/hooks", rien()),
+            ("GET", "repos/a/b/contents/..%2Fhooks", rien()),
+            ("GET", "user/emails", rien()),
+            ("GET", "https://pirate.example/repos/a/b", rien()),
+            ("GET", "//pirate.example/repos/a/b", rien()),
+            ("GET", "/repos/a/b", rien()),
+            ("GET", "graphql", rien()),
+            ("POST", "graphql", rien()),
+            ("POST", "graphql", json!({ "query": "mutation { deleteRef }" })),
+            ("POST", "graphql", json!({ "query": "query { a } mutation { b }" })),
+            ("GET", "repos/a/b c", rien()),
         ] {
-            assert!(!permis(methode, chemin, None), "{methode} {chemin}");
-        }
-        for texte in ["mutation { deleteRef }", "query { a } mutation { b }", "  { viewer { login } }"] {
-            assert!(!permis("POST", "graphql", question(texte).as_ref()), "{texte}");
+            assert!(!permis(methode, chemin, corps), "{methode} {chemin}");
         }
     }
 }

@@ -9,9 +9,9 @@ use serde_json::Value;
 /// Ce que l'administrateur publie pour tout le monde. Les lignes restent telles qu'il les a écrites : une version plus ancienne du launcher
 /// ignore ce qu'elle ne comprend pas, sans perdre le reste.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Catalogue {
     /// L'identifiant public de l'application GitHub qui sert à se connecter par code. Vide : connexion par jeton.
+    #[serde(default)]
     pub connexion: String,
     pub apps: Vec<Value>,
 }

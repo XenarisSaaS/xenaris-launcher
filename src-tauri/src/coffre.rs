@@ -66,8 +66,8 @@ impl Coffre {
     /// Chaîne vide : oublie le jeton.
     pub fn enregistrer(&self, jeton: &str) -> Result<(), Problem> {
         let jeton = jeton.trim();
-        // Ce que GitHub fabrique (ghp_…, github_pat_…). Un collage raté ne doit pas finir dans un en-tête.
-        if !jeton.is_empty() && !((20..=255).contains(&jeton.len()) && jeton.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')) {
+        // Ce que GitHub fabrique (ghp_…, github_pat_…, bientôt avec des points). Un collage raté ne doit pas finir dans un en-tête.
+        if !jeton.is_empty() && !((20..=1024).contains(&jeton.len()) && jeton.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))) {
             return Err(Problem::dire("Ce n’est pas un jeton GitHub. Il commence par « github_pat_ » ou « ghp_ » : copie-le en entier."));
         }
         let ecrit = self.entree().and_then(|e| if jeton.is_empty() { e.delete_credential() } else { e.set_password(jeton) });
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn colle_de_travers() {
         let (coffre, _) = en_memoire();
-        for faux in ["ghp_court", "ghp_0123456789abcdef0123\r\nX-Autre: 1", "mot de passe avec des espaces", &"a".repeat(300), "ghp_éééééééééééééééééé"]
+        for faux in ["ghp_court", "ghp_0123456789abcdef0123\r\nX-Autre: 1", "mot de passe avec des espaces", &"a".repeat(1100), "ghp_éééééééééééééééééé"]
         {
             assert!(coffre.enregistrer(faux).is_err());
         }

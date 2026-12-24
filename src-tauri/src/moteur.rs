@@ -79,6 +79,13 @@ struct Suivi {
     de_recherche: bool,
 }
 
+impl Suivi {
+    /// Installée, ou en train de l'être : même retirée du catalogue, elle reste dans la bibliothèque.
+    fn sert(&self) -> bool {
+        self.fiche.is_some() || self.action.is_some() || self.tourne
+    }
+}
+
 struct Memoire {
     apps: Vec<(AppInfo, Suivi)>,
     copie: Copie,
@@ -455,6 +462,7 @@ impl Moteur {
         let fin = self.poser_version(&info, &mut reservation.annule).await;
         self.ranger_la_place(&info.id).await;
         reservation.finir(fin);
+        self.oublier_les_gardees(); // retirée du catalogue pendant une installation qui rate
     }
 
     /// Action réussie ou non : ce dont la fiche ne parle pas s'en va.

@@ -75,22 +75,21 @@ impl Moteur {
 
     /// Une application retirée du catalogue quitte la bibliothèque dès qu'elle n'est plus installée.
     pub(super) fn oublier_les_gardees(&self) {
-        let change = {
+        {
             let mut memoire = self.memoire.lock().unwrap();
-            let avant = memoire.apps.len();
+            let montrees = memoire.copie.apps(|id| memoire.apps.iter().any(|(info, s)| info.id == id && s.sert()));
+            if memoire.apps.iter().all(|(info, _)| info.added || montrees.iter().any(|m| m.id == info.id)) {
+                return;
+            }
             self.ranger_les_apps(&mut memoire);
-            memoire.apps.len() != avant
-        };
-        if change {
-            (self.dehors.prevenir)(Evenement::Liste);
         }
+        (self.dehors.prevenir)(Evenement::Liste);
     }
 
     /// Recompose la bibliothèque : le catalogue, puis les ajouts personnels. Ce qui est en cours sur une application continue.
     fn ranger_les_apps(&self, memoire: &mut Memoire) {
         let mut suivis: Vec<_> = std::mem::take(&mut memoire.apps);
-        let occupee = |id: &str| suivis.iter().any(|(info, s)| info.id == id && (s.fiche.is_some() || s.action.is_some() || s.tourne));
-        let mut infos = memoire.copie.apps(occupee);
+        let mut infos = memoire.copie.apps(|id| suivis.iter().any(|(info, s)| info.id == id && s.sert()));
         let ids: BTreeSet<_> = infos.iter().map(|i| i.id.clone()).collect();
         // Ne garder que ce qui sert encore, une fois chacune.
         let mut vues = BTreeSet::new();
@@ -167,8 +166,9 @@ impl Moteur {
         let (moteur, a_taper) = (self.clone(), Connection { code: Some(code.user_code.clone()), page: Some(code.verification_uri.clone()) });
         spawn(async move {
             let fin = tokio::select! {
-                fin = moteur.github.attendre_le_code(&code) => fin,
+                biased; // abandonnée : même si le code vient d'être tapé
                 () = demande(&mut arrete) => return,
+                fin = moteur.github.attendre_le_code(&code) => fin,
             };
             let fin = match fin {
                 Ok(()) => moteur.apres_connexion().await.map_err(|e| Problem::from(e).message),
@@ -194,12 +194,14 @@ impl Moteur {
     /// Enregistre un jeton collé. Vide : déconnecte.
     pub async fn enregistrer_jeton(self: &Arc<Self>, jeton: String) -> Result<(), String> {
         self.abandonner_connexion();
-        let (coffre, suite) = (self.dehors.coffre.clone(), self.dehors.suite.clone());
-        a_part(move || suite.enregistrer("").and_then(|()| coffre.enregistrer(&jeton)).map_err(Echec::Probleme)).await.map_err(message)?;
+        let garder = |jeton: String| {
+            let moteur = self.clone();
+            a_part(move || moteur.github.garder(&jeton).map_err(Echec::Probleme))
+        };
+        garder(jeton).await.map_err(message)?;
         match self.apres_connexion().await {
             Err(Erreur::JetonRefuse) => {
-                let coffre = self.dehors.coffre.clone();
-                let _ = a_part(move || coffre.enregistrer("").map_err(Echec::Probleme)).await;
+                let _ = garder(String::new()).await;
                 Err("GitHub n’accepte pas ce jeton. Vérifie que tu l’as copié en entier, ou crées-en un nouveau.".into())
             }
             fin => fin.map_err(|e| Problem::from(e).message), // hors ligne : gardé, il servira à la prochaine recherche
@@ -208,7 +210,7 @@ impl Moteur {
 
     /// Une demande de la page Administration (github.rs dit lesquelles sont permises).
     pub async fn demander_a_github(&self, methode: &str, chemin: &str, corps: Option<Value>) -> Result<GithubReply, String> {
-        let (status, body) = self.github.appeler(methode, chemin, corps).await.map_err(|e| Problem::from(e).message)?;
+        let (status, body) = self.github.appeler(methode, chemin, corps, self.depot_du_catalogue()).await.map_err(|e| Problem::from(e).message)?;
         Ok(GithubReply { status, body })
     }
 

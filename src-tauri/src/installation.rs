@@ -380,24 +380,20 @@ fn msiexec(_: &Path, _: &Path) -> io::Result<std::process::ExitStatus> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
-/// Un paquet range le programme sous « LocalAppData/Nom » ou « Program Files/Éditeur/Nom » : le dossier le moins profond qui en a un.
+/// Un paquet range le programme sous « LocalAppData/Nom » ou « Program Files/Éditeur/Nom », souvent à côté d'outils : on regarde partout.
 fn programme_en_profondeur(dossier: &Path, noms: &[&str]) -> Result<String, Echec> {
-    let mut a_voir = vec![String::new()];
-    let mut premier_refus = None;
-    for _ in 0..6 {
-        let mut suivants = Vec::new();
-        for prefixe in a_voir {
-            match programme_principal(&dossier.join(&prefixe), noms) {
-                Ok(programme) => return Ok(prefixe + &programme),
-                Err(refus) => premier_refus = premier_refus.or(Some(refus)),
+    let (mut fichiers, mut a_voir) = (Vec::new(), vec![(String::new(), 0)]);
+    while let Some((prefixe, profondeur)) = a_voir.pop() {
+        for (nom, est_dossier) in contenu(&dossier.join(&prefixe)) {
+            if !est_dossier {
+                fichiers.push(prefixe.clone() + &nom);
+            } else if profondeur < 8 {
+                a_voir.push((format!("{prefixe}{nom}/"), profondeur + 1));
             }
-            let sous = fs::read_dir(dossier.join(&prefixe)).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()));
-            suivants.extend(sous.filter_map(|e| Some(format!("{prefixe}{}/", e.file_name().into_string().ok()?))));
         }
-        suivants.sort();
-        a_voir = suivants;
     }
-    Err(premier_refus.unwrap_or(Echec::Annule))
+    fichiers.sort_by_key(|chemin| (chemin.matches('/').count(), chemin.clone()));
+    choisir_programme(&fichiers, noms)
 }
 
 /// L'en-tête que NSIS place après son programme, sur une limite de 512 octets.
@@ -434,30 +430,36 @@ pub fn taille(dossier: &Path) -> u64 {
     entrees.map(|e| e.metadata().map_or(0, |m| if m.is_dir() { taille(&e.path()) } else { m.len() })).sum()
 }
 
-/// Le `.exe` à lancer : celui qui porte le nom de l'application, sinon le seul. À la racine, ou dans l'unique dossier de l'archive.
+fn contenu(dossier: &Path) -> Vec<(String, bool)> {
+    let entrees = fs::read_dir(dossier).into_iter().flatten().flatten();
+    entrees.filter_map(|e| Some((e.file_name().into_string().ok()?, e.file_type().ok()?.is_dir()))).collect()
+}
+
+/// Une archive a son programme à la racine, ou dans son unique dossier.
 fn programme_principal(dossier: &Path, noms: &[&str]) -> Result<String, Echec> {
-    let contenu = |chemin: &Path| -> Vec<(String, bool)> {
-        let entrees = fs::read_dir(chemin).into_iter().flatten().flatten();
-        entrees.filter_map(|e| Some((e.file_name().into_string().ok()?, e.file_type().ok()?.is_dir()))).collect()
-    };
-    let mut prefixe = String::new();
-    let mut entrees = contenu(dossier);
+    let (mut prefixe, mut entrees) = (String::new(), contenu(dossier));
     if let [(seul, true)] = &entrees[..] {
         prefixe = format!("{seul}/");
         entrees = contenu(&dossier.join(seul));
     }
+    let fichiers: Vec<_> = entrees.into_iter().filter(|(_, est_dossier)| !est_dossier).map(|(nom, _)| format!("{prefixe}{nom}")).collect();
+    choisir_programme(&fichiers, noms)
+}
+
+/// Le `.exe` à lancer : le premier qui porte le nom de l'application, sinon le seul qui ne soit pas un outil.
+fn choisir_programme(fichiers: &[String], noms: &[&str]) -> Result<String, Echec> {
     let simple = |nom: &str| nom.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-    let outil = |nom: &str| ["unins", "setup", "install", "vcredist", "crash", "update"].iter().any(|mot| simple(nom).contains(mot));
-    let programmes: Vec<_> =
-        entrees.iter().filter(|(_, dossier)| !dossier).filter_map(|(nom, _)| Some((nom, nom.to_lowercase().strip_suffix(".exe")?.to_owned()))).collect();
-    let homonyme = programmes.iter().find(|(_, base)| noms.iter().any(|nom| simple(nom) == simple(base)));
+    let base = |chemin: &str| Some(chemin.rsplit('/').next()?.to_lowercase().strip_suffix(".exe")?.to_owned());
+    let programmes: Vec<_> = fichiers.iter().filter_map(|chemin| Some((chemin, simple(&base(chemin)?)))).collect();
+    let outil = |nom: &str| ["unins", "setup", "install", "vcredist", "crash", "update"].iter().any(|mot| nom.contains(mot));
+    let homonyme = programmes.iter().find(|(_, base)| noms.iter().any(|nom| simple(nom) == *base));
     let mut autres = programmes.iter().filter(|(_, base)| !outil(base));
     match (homonyme, autres.next(), autres.next()) {
-        (Some((nom, _)), ..) | (None, Some((nom, _)), None) => Ok(prefixe + nom),
+        (Some((chemin, _)), ..) | (None, Some((chemin, _)), None) => Ok((*chemin).clone()),
         (None, None, _) => Err(Echec::dire("Aucun programme n’a été trouvé dans cette version. Installe-la à la main depuis la page des versions.")),
         _ => Err(Echec::avec(
             "Cette version contient plusieurs programmes, et aucun ne porte le nom de l’application. Installe-la à la main depuis la page des versions.",
-            programmes.iter().map(|(nom, _)| nom.as_str()).collect::<Vec<_>>().join(", "),
+            programmes.iter().map(|(chemin, _)| chemin.as_str()).collect::<Vec<_>>().join(", "),
         )),
     }
 }
@@ -481,9 +483,9 @@ mod tests {
         poser("LocalAppData/FastStage-Appli/runtime/bin/java.exe");
         poser("LocalAppData/FastStage-Appli/runtime/bin/keytool.exe");
         assert_eq!(programme_en_profondeur(dossier.path(), &["faststage", "FastStage"]).unwrap(), "LocalAppData/FastStage-Appli/FastStage.exe");
-        poser("Program Files/Deux/un.exe");
-        poser("Program Files/Deux/deux.exe");
+        poser("Common Files/service.exe"); // moins profond, mais ce n'est pas lui
         assert_eq!(programme_en_profondeur(dossier.path(), &["FastStage"]).unwrap(), "LocalAppData/FastStage-Appli/FastStage.exe");
+        assert!(programme_en_profondeur(dossier.path(), &["Autre"]).is_err(), "plusieurs, sans homonyme : on ne devine pas");
     }
 
     /// Un vrai paquet (essais/paquet.msi, fait avec « wixl -o paquet.msi paquet.wxs ») et le vrai msiexec : la CI Windows le passe.
