@@ -92,10 +92,11 @@ fn arbre(racine: &Processus) -> Vec<Processus> {
     arbre
 }
 
-/// macOS n'a pas de `/proc` : `ps` dit la même chose. Sans traduction, pour que l'heure de départ s'écrive toujours pareil.
+/// macOS n'a pas de `/proc` : `ps` dit la même chose. Sans traduction ni fuseau horaire, pour que l'heure de départ s'écrive toujours
+/// pareil, même après un voyage. « -ww » : sans terminal, `ps` couperait chaque ligne à 79 caractères, donc le chemin du programme.
 #[cfg(target_os = "macos")]
 fn ps(lesquels: &[&str]) -> String {
-    let sortie = Command::new("/bin/ps").args(lesquels).args(["-o", "pid=,ppid=,stat=,lstart=,comm="]).env("LC_ALL", "C").output();
+    let sortie = Command::new("/bin/ps").args(lesquels).args(["-ww", "-o", "pid=,ppid=,stat=,lstart=,comm="]).env("LC_ALL", "C").env("TZ", "UTC").output();
     sortie.map(|sortie| String::from_utf8_lossy(&sortie.stdout).into_owned()).unwrap_or_default()
 }
 

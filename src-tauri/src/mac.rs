@@ -295,7 +295,7 @@ mod tests {
         let mut open = lancer(&programme, &dossier.path().join("journal")).unwrap();
         let suivi = Processus::de(open.id()).unwrap().ouvert(&programme);
         let ouverte = || {
-            let tous = Command::new("/bin/ps").args(["-axo", "comm="]).output().unwrap();
+            let tous = Command::new("/bin/ps").args(["-axww", "-o", "comm="]).output().unwrap();
             String::from_utf8_lossy(&tous.stdout).lines().any(|ligne| ligne.ends_with("Mon App.app/Contents/MacOS/mon-app"))
         };
         let debut = Instant::now();
