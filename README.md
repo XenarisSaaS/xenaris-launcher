@@ -147,8 +147,8 @@ Avec les six secrets d'Apple (compte Apple Developer, payant), macOS ouvre le la
 - **Installé par `.deb` ou `.rpm`, le launcher ne se met pas à jour lui-même** : prends l'`.AppImage` si tu veux ne plus y penser.
 - Une nouvelle version du launcher n'a pas de retour arrière. La CI l'installe et l'ouvre avant de la publier.
 - **Windows n'a été essayé que sous Wine**, sans la fenêtre.
-- **macOS n'a été essayé sur aucun Mac** : seulement par la CI de GitHub, qui installe le `.dmg` et l'ouvre sur Apple Silicon et sur Intel, et passe
-  les tests de la coquille sur de vraies images disque.
+- **macOS n'a été essayé sur aucun Mac.** La CI de GitHub est écrite pour installer le `.dmg`, l'ouvrir sur Apple Silicon et sur Intel, et passer les
+  tests de la coquille sur de vraies images disque : sa première exécution le dira.
 - **Sous macOS, le launcher n'est pas signé par Apple** : la première ouverture se confirme à la main (voir plus haut). Sa signature change à chaque
   version : après une mise à jour, macOS peut redemander l'accès au trousseau pour la connexion à GitHub.
 - Sous macOS, le launcher se met à jour lui-même s'il est dans un dossier où il peut écrire (Applications). Ouvert depuis l'image disque ou depuis

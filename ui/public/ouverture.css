@@ -13,6 +13,13 @@ html {
   --opening-size: 120px;
   --opening-shift: 0px;
 }
+/* Pendant l'ouverture, la barre de défilement de la page ne passe pas par-dessus le rideau. */
+html.opening {
+  scrollbar-width: none;
+}
+html.opening::-webkit-scrollbar {
+  display: none;
+}
 @media (prefers-color-scheme: dark) {
   html {
     --opening-canvas: #000000;

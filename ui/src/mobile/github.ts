@@ -54,7 +54,7 @@ export function refusalOf({ status, entetes }: Reponse, connected: boolean, now 
   const seconds = header('retry-after') ?? (reset === undefined ? undefined : Math.max(0, reset - Math.floor(now / 1000)));
   if ((status === 403 || status === 429) && seconds !== undefined) {
     const minutes = Math.max(1, Math.ceil(seconds / 60));
-    return new GithubError('passing', `GitHub limite le nombre de demandes. Réessaie dans ${minutes} min, ou connecte-toi avec GitHub dans les réglages.`);
+    return new GithubError('passing', `GitHub limite le nombre de demandes. Réessaie dans ${minutes} min${connected ? '' : ', ou connecte-toi avec GitHub dans les réglages'}.`);
   }
   if (status === 401) return tokenRefused();
   // Privé, supprimé ou mal écrit : GitHub ne fait pas la différence, exprès.

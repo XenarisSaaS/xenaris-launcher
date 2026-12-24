@@ -246,6 +246,10 @@ jobs:
         if: steps.cle.outputs.presente
       # Le SDK Android et Java sont déjà sur la machine. L'APK est fabriqué, signé et sa signature vérifiée (construire.sh) ; il n'est
       # pas installé sur un téléphone.
+      # La plateforme et les outils avec lesquels l'APK est essayé (android/construire.sh les préfère aux plus récents).
+      - name: SDK Android 36
+        if: steps.cle.outputs.presente
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
       - name: APK
         if: steps.cle.outputs.presente
         env:
