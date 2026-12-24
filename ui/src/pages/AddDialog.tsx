@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useId, useRef, useState, type SubmitEvent } from 'react';
-import { useLauncher } from '../app/launcher.ts';
+import { adminOf, useLaunched, useLauncher } from '../app/launcher.ts';
 import { go, link } from '../app/route.ts';
 import { addressProblem } from '../lib/address.ts';
 import { buttonClass, inputClass } from '../lib/classes.ts';
@@ -30,6 +30,7 @@ export function AddDialog({ open, onClose }: { open: boolean; onClose: () => voi
 
 function Form({ onDone }: { onDone: () => void }) {
   const launcher = useLauncher();
+  const admin = useLaunched(adminOf);
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string>();
@@ -78,6 +79,15 @@ function Form({ onDone }: { onDone: () => void }) {
         className={`mt-4 ${inputClass(error)}`}
       />
       <FieldError id={`${id}-error`}>{error}</FieldError>
+      {admin && (
+        <p className="mt-3 text-[13px] leading-snug text-pretty text-ink-2">
+          Pour toi seulement. Pour tout le monde, passe par l’
+          <a href={link.admin} onClick={onDone} className="font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink">
+            administration
+          </a>
+          .
+        </p>
+      )}
       <div className="mt-6 flex justify-end gap-2.5">
         <button type="button" onClick={onDone} className={buttonClass('secondary', 'h-11 px-5 text-[15px]')}>
           Annuler

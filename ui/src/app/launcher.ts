@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useSyncExternalStore } from 're
 import type { App, Commands, Connection, Settings } from '../contrat.ts';
 import type { Bridge } from '../pont.ts';
 import type { Gesture } from '../lib/action.ts';
+import { createAdmin } from './admin.ts';
 import { emptyLibrary, reduce, type Library, type LibraryEvent } from '../lib/library.ts';
 
 export interface State {
@@ -27,6 +28,9 @@ function readSeen(): Record<string, string> {
     return {};
   }
 }
+
+/** Le dépôt du catalogue, si le compte connecté peut le changer. */
+export const adminOf = ({ settings }: State) => (settings?.account?.admin ? settings.catalogue : undefined);
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -88,6 +92,15 @@ export function createLauncher(bridge: Bridge) {
     else void change(bridge.call('settings')).then(() => state.settings?.account && set({ connection: undefined }), () => {});
   };
 
+  const github = (request: Commands['github']['args']) => bridge.call('github', request);
+  const reloadCatalogue = () => bridge.call('reload_catalogue');
+  const openGithub = (path: string) => void bridge.call('open_github', { path }).catch(() => {});
+  /** L'ajout automatique se fait depuis le launcher de l'administrateur, sans bruit : un échec attendra la prochaine fois. */
+  const plugNew = async () => {
+    const home = adminOf(state);
+    if (home) await createAdmin({ github, reloadCatalogue, openGithub }, home).plugNew();
+  };
+
   return {
     snapshot: () => state,
     subscribe: (listener: () => void) => {
@@ -97,7 +110,7 @@ export function createLauncher(bridge: Bridge) {
     start: () => {
       void load();
       // Ils ne bloquent pas la bibliothèque. En cas d'échec, leur page redemande et dit ce qui ne va pas.
-      change(bridge.call('settings')).catch(() => {});
+      change(bridge.call('settings')).then(plugNew).catch(() => {});
     },
     load,
     run: (gesture: Gesture, id: string) => void run(gesture, id),
@@ -108,6 +121,7 @@ export function createLauncher(bridge: Bridge) {
       try {
         await bridge.call('refresh');
         set({ refresh: 'done' });
+        plugNew().catch(() => {});
       } catch (error) {
         set({ refresh: { error: messageOf(error) } });
       }
@@ -146,9 +160,9 @@ export function createLauncher(bridge: Bridge) {
     },
     /** Le code n'est plus affiché ; tapé quand même sur GitHub, il connecte. */
     closeConnection: () => set({ connection: undefined }),
-    openGithub: (path: string) => void bridge.call('open_github', { path }).catch(() => {}),
-    github: (request: Commands['github']['args']) => bridge.call('github', request),
-    reloadCatalogue: () => bridge.call('reload_catalogue'),
+    openGithub,
+    github,
+    reloadCatalogue,
     loadSettings: () => change(bridge.call('settings')),
   };
 }

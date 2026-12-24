@@ -1,10 +1,10 @@
-import { ArrowDown, LayoutGrid, Plus, Settings, WifiOff } from 'lucide-react';
+import { ArrowDown, LayoutGrid, Plus, Settings, SlidersHorizontal, WifiOff } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { App } from '../contrat.ts';
 import { statusLine } from '../lib/action.ts';
 import { quietFrom, sortApps } from '../lib/library.ts';
 import { AppIcon, Logo } from '../ui/icons.tsx';
-import { useLaunched } from './launcher.ts';
+import { adminOf, useLaunched } from './launcher.ts';
 import { link, useOffline, type Route } from './route.ts';
 
 /** La barre de gauche : où je suis, mes applications et où elles en sont, de quoi en ajouter. */
@@ -12,6 +12,7 @@ export function Sidebar({ route, onAdd }: { route: Route; onAdd: () => void }) {
   const apps = useLaunched((s) => s.library.apps);
   const broken = useLaunched((s) => s.broken);
   const version = useLaunched((s) => s.settings?.version);
+  const admin = useLaunched(adminOf);
   const offline = useOffline();
 
   return (
@@ -64,6 +65,11 @@ export function Sidebar({ route, onAdd }: { route: Route; onAdd: () => void }) {
             <WifiOff className="size-4 shrink-0" strokeWidth={2} aria-hidden />
             Hors ligne
           </p>
+        )}
+        {admin && (
+          <NavLink to={link.admin} active={route.page === 'admin'} icon={<SlidersHorizontal className="size-4" strokeWidth={2} aria-hidden />}>
+            Administration
+          </NavLink>
         )}
         <NavLink to={link.settings} active={route.page === 'settings'} icon={<Settings className="size-4" strokeWidth={2} aria-hidden />}>
           Réglages

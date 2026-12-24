@@ -1,16 +1,18 @@
 import { useSyncExternalStore } from 'react';
 
-export type Route = { page: 'library' } | { page: 'settings' } | { page: 'app'; id: string };
+export type Route = { page: 'library' } | { page: 'settings' } | { page: 'admin' } | { page: 'app'; id: string };
 
 /** L'adresse dit où on est : les boutons « page précédente » de la souris et du clavier marchent tout seuls. */
 export const link = {
   library: '#/',
   settings: '#/reglages',
+  admin: '#/administration',
   app: (id: string) => `#/app/${encodeURIComponent(id)}`,
 };
 
 export function parseRoute(hash: string): Route {
   if (hash === link.settings) return { page: 'settings' };
+  if (hash === link.admin) return { page: 'admin' };
   const id = /^#\/app\/([^/]+)$/.exec(hash)?.[1];
   if (!id) return { page: 'library' };
   try {

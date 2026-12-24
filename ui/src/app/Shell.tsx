@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AddDialog } from '../pages/AddDialog.tsx';
+import { AdminPage } from '../pages/AdminPage.tsx';
 import { AppPage } from '../pages/AppPage.tsx';
 import { LibraryPage } from '../pages/LibraryPage.tsx';
 import { SettingsPage } from '../pages/SettingsPage.tsx';
@@ -98,6 +99,7 @@ export function Shell() {
       <main ref={main} inert={menu} className="md:pl-66">
         {route.page === 'library' && <LibraryPage onAdd={add} />}
         {route.page === 'settings' && <SettingsPage />}
+        {route.page === 'admin' && <AdminPage />}
         {route.page === 'app' && <AppPage key={route.id} id={route.id} />}
       </main>
 
