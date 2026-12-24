@@ -81,6 +81,8 @@ dans les secrets, une version sort sans APK.
 `site/`, publiée telle quelle à chaque changement. À activer une fois dans les réglages du dépôt : Pages, puis « GitHub Actions » comme source.
 
 ## Publier une version du launcher
+La toute première fois, `outils/paquet.sh` fabrique un script qui crée le dépôt, la clé Android, la page de téléchargement et la première version. Ensuite :
+
 ```bash
 git tag v1.0.0 && git push origin v1.0.0
 ```
@@ -88,8 +90,8 @@ GitHub fabrique les paquets, les installe, les ouvre, puis les publie d'un coup.
 `publication` du dépôt : c'est là qu'on peut demander une validation.
 
 ## Limites
-- **Android demandera des auteurs vérifiés.** Google annonce pour mars 2027, dans tous les pays, le blocage des applications dont l'auteur n'est pas inscrit, sauf
-  réglage avancé sur le téléphone. Le launcher et chaque application devront l'être : [vérification des développeurs](https://developer.android.com/developer-verification).
+- **Android demandera des auteurs vérifiés.** Google prévoit pour 2027, dans tous les pays, de bloquer les applications dont l'auteur n'est pas inscrit, sauf
+  réglage avancé sur le téléphone. L'inscription gratuite couvre 50 appareils : [vérification des développeurs](https://developer.android.com/developer-verification).
 - Sur Android, les mises à jour se cherchent quand le launcher est ouvert. Elles se posent sans rien demander à partir d'Android 12, en Wi-Fi, si le launcher a
   installé l'application ; sinon, un appui suffit. Les applications Docker n'y existent pas, et une version qui ne démarre pas ne revient pas en arrière.
 - **Installé par `.deb` ou `.rpm`, le launcher ne se met pas à jour lui-même** : prends l'`.AppImage` si tu veux ne plus y penser.
