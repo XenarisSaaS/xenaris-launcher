@@ -2,8 +2,7 @@
 #  - sur un tag vX.Y.Z : fabriqués, installés et ouverts pour de vrai, puis publiés dans une version GitHub ;
 #  - à la main : les mêmes, gardés trois jours, sans rien publier.
 #
-# Le launcher ne se met pas encore à jour tout seul : tauri.conf.json n'a pas de clé publique. Le jour où elle existe, il faudra aussi
-# l'adresse de latest.json dans tauri.conf.json, et le fabriquer signé ici, comme le fait XenSecure.
+# Le launcher retient le dépôt qui l'a fabriqué (LAUNCHER_DEPOT) : c'est là qu'il cherche ses propres mises à jour.
 name: Application
 
 on:
@@ -23,6 +22,7 @@ defaults:
 env:
   # Sur un tag : v1.4.0. Ailleurs : un numéro d'essai, que rien ne publie.
   VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+  LAUNCHER_DEPOT: ${{ github.repository }}
 
 jobs:
   paquets:

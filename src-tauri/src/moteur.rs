@@ -23,7 +23,7 @@ use tauri::async_runtime::spawn;
 use tokio::sync::watch;
 
 /// Entre deux recherches de nouvelles versions.
-const PERIODE: Duration = Duration::from_secs(30 * 60);
+pub const PERIODE: Duration = Duration::from_secs(30 * 60);
 /// Le temps qu'on laisse à une application pour se fermer d'elle-même : XenSecure finit ses écritures.
 const PATIENCE: Duration = Duration::from_secs(12);
 /// Le fichier attendu dans une version, pour une application Docker.
@@ -794,6 +794,9 @@ fn message(echec: Echec) -> String {
 
 #[path = "serveur.rs"]
 mod serveur;
+
+#[path = "soi.rs"]
+pub mod soi;
 
 /// Des histoires entières, avec un faux GitHub local et de vrais programmes.
 #[cfg(all(test, target_os = "linux"))]

@@ -354,3 +354,72 @@ fn annuler_pendant_les_images() {
     assert_eq!((etat.status, numero(&etat), &etat.problem), (Status::Running, "1.0.0", &None));
     assert_eq!(maison.lire("nom"), "sha256:1");
 }
+
+/// Le vrai Docker, et XenSecure pour de vrai. COMPOSE_ESSAI : son compose.yaml. IMAGES_ESSAI : le début du nom de ses images, dans un registre
+/// local, avec `-leger` étiquetée 1, 2 (deux bonnes versions) et 3 (elle s'arrête en démarrant).
+#[test]
+#[ignore = "demande Docker, un registre local et les images de XenSecure"]
+fn vrai_docker() {
+    let (compose, images) = (std::env::var("COMPOSE_ESSAI").unwrap(), std::env::var("IMAGES_ESSAI").unwrap());
+    let sh = |commande: &str| {
+        let fin = std::process::Command::new("sh").args(["-c", commande]).output().unwrap();
+        assert!(fin.status.success(), "{commande} : {}", String::from_utf8_lossy(&fin.stderr));
+        String::from_utf8(fin.stdout).unwrap()
+    };
+    let monde = Monde::new();
+    script(monde.dossier.path(), "docker", "exec docker \"$@\"");
+    let projet = monde.donnees().join("apps").join(SERVEUR).join("projet");
+    fs::create_dir_all(&projet).unwrap();
+    fs::write(projet.join(".env"), format!("XENSECURE_IMAGES={images}\nWEB_PORT=3399\n")).unwrap();
+    let publier = |numero: u32| {
+        sh(&format!("docker tag {images}-leger:{numero} {images}-leger:latest && docker push -q {images}-leger:latest && docker rmi {images}-leger:latest"));
+        monde.publier(&format!("v{numero}.0.0"), "");
+        monde.publie.lock().unwrap().fichiers.push(("compose.yaml".into(), fs::read(&compose).unwrap()));
+    };
+    let moteur = monde.moteur();
+    let site = "http://localhost:3399";
+    moteur.memoire.lock().unwrap().trouver(SERVEUR).unwrap().0.url = Some(site.into());
+    let finir = || {
+        while etat(&moteur, SERVEUR).status == Status::Working {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        etat(&moteur, SERVEUR)
+    };
+    let mettre_a_jour = || {
+        block_on(moteur.chercher()).unwrap();
+        block_on(moteur.mettre_a_jour_seul());
+        finir()
+    };
+    let bocal = monde.dossier.path().join("bocal").display().to_string();
+    let api = |suite: &str| sh(&format!("curl -s -b {bocal} -c {bocal} -H 'Origin: {site}' -H 'Content-Type: application/json' {suite}"));
+    let version_servie = |numero: u32| api(&format!("{site}/api/health")).contains(&format!("\"version\":\"{numero}\""));
+
+    publier(1);
+    moteur.installer(SERVEUR).unwrap();
+    let premiere = finir();
+    assert_eq!((premiere.status, &premiere.problem), (Status::Running, &None));
+    assert!(version_servie(1));
+    api(&format!("{site}/api/auth/setup -d '{{\"password\":\"une phrase de passe\"}}'"));
+
+    publier(2);
+    let deuxieme = mettre_a_jour();
+    assert_eq!((deuxieme.status, numero(&deuxieme), &deuxieme.problem), (Status::Running, "2.0.0", &None));
+    assert!(version_servie(2));
+    api(&format!("{site}/api/projects -d '{{\"id\":\"ma-boutique\",\"name\":\"Ma boutique\",\"category\":\"client\",\"url\":\"https://exemple.fr\"}}'"));
+    assert!(api(&format!("{site}/api/projects/ma-boutique/settings")).contains("Ma boutique"));
+
+    publier(3);
+    let retour = mettre_a_jour();
+    println!("{:?}", retour.problem);
+    assert_eq!((retour.status, numero(&retour), retour.problem.is_some()), (Status::Running, "2.0.0", true));
+    assert!(version_servie(2));
+    assert!(api(&format!("{site}/api/projects/ma-boutique/settings")).contains("Ma boutique"), "les données d’avant l’essai sont là");
+
+    block_on(moteur.arreter(SERVEUR)).unwrap();
+    assert_eq!(finir().status, Status::Ready);
+    block_on(moteur.lancer(SERVEUR)).unwrap();
+    assert_eq!(finir().status, Status::Running);
+    block_on(moteur.desinstaller(SERVEUR)).unwrap();
+    assert_eq!(finir().status, Status::Absent);
+    assert!(sh(&format!("docker volume ls -q --filter label=com.docker.compose.project={SERVEUR}")).contains("donnees"), "les données restent");
+}
