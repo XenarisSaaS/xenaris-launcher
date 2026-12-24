@@ -83,8 +83,11 @@ pub enum Erreur {
     },
     SansVersion,
     JetonRefuse,
-    /// Minutes à attendre
-    Limite(u64),
+    /// Minutes à attendre. Sans compte, la limite est bien plus basse : se connecter aide.
+    Limite {
+        minutes: u64,
+        jeton: bool,
+    },
     Reponse(String),
 }
 
@@ -103,9 +106,10 @@ impl From<Erreur> for Problem {
             Erreur::Introuvable { jeton: true } => Self::dire("Introuvable, ou ton compte GitHub n’y est pas invité. Demande à son auteur."),
             Erreur::SansVersion => Self::dire("Aucune version n’est encore publiée. Il n’y a rien à installer pour l’instant."),
             Erreur::JetonRefuse => Self::dire("GitHub t’a déconnecté. Reconnecte-toi dans les réglages."),
-            Erreur::Limite(minutes) => {
+            Erreur::Limite { minutes, jeton: false } => {
                 Self::dire(format!("GitHub limite le nombre de demandes. Réessaie dans {minutes} min, ou connecte-toi avec GitHub dans les réglages."))
             }
+            Erreur::Limite { minutes, jeton: true } => Self::dire(format!("GitHub limite le nombre de demandes. Réessaie dans {minutes} min.")),
             Erreur::Reponse(detail) => Self::avec("GitHub a répondu de travers. Réessaie dans quelques minutes.", detail),
         }
     }
@@ -367,7 +371,7 @@ impl Github {
         };
         let code = reponse.status();
         match self.refus(code, reponse.headers()) {
-            refus @ (Erreur::JetonRefuse | Erreur::Limite(_)) => Err(refus),
+            refus @ (Erreur::JetonRefuse | Erreur::Limite { .. }) => Err(refus),
             _ => Ok((code.as_u16(), serde_json::from_slice(&lire(reponse).await?).unwrap_or(Value::Null))),
         }
     }
@@ -414,7 +418,7 @@ impl Github {
             nombre("x-ratelimit-remaining").filter(|reste| *reste == 0).and_then(|_| nombre("x-ratelimit-reset")).map(|fin| fin.saturating_sub(maintenant))
         });
         match (code.as_u16(), limite) {
-            (403 | 429, Some(secondes)) => Erreur::Limite(secondes.div_ceil(60).max(1)),
+            (403 | 429, Some(secondes)) => Erreur::Limite { minutes: secondes.div_ceil(60).max(1), jeton: self.jeton().is_some() },
             (401, _) => Erreur::JetonRefuse,
             (403 | 404, _) => Erreur::Introuvable { jeton: self.jeton().is_some() },
             _ => Erreur::Reponse(format!("code {code}")),

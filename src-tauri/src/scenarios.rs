@@ -625,7 +625,7 @@ fn reponses_de_github_traduites() {
     let limite = format!("X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {dans_dix_minutes}\r\n");
     let cas = [
         ("401 Unauthorized", String::new(), "{}", "Reconnecte-toi"),
-        ("403 Forbidden", limite, "{}", "Réessaie dans 10 min"),
+        ("403 Forbidden", limite.clone(), "{}", "Réessaie dans 10 min, ou connecte-toi avec GitHub dans les réglages."),
         ("429 Too Many Requests", "Retry-After: 61\r\n".into(), "{}", "Réessaie dans 2 min"),
         ("403 Forbidden", "X-RateLimit-Remaining: 40\r\n".into(), "{}", "Connecte-toi"),
         ("404 Not Found", String::new(), "{}", "réservée aux invités"),
@@ -642,6 +642,14 @@ fn reponses_de_github_traduites() {
         let message = fini(&moteur, APP).problem.unwrap().message;
         assert!(message.contains(attendu), "{code} : {message}");
     }
+
+    // Déjà connecté : se connecter n'y changerait rien, la phrase ne le propose pas.
+    let serveur = Serveur::new(move |_, vers| reponse(vers, "403 Forbidden", &limite, b"{}"));
+    let (dossier, coffre) = (tempfile::tempdir().unwrap(), coffre_en_memoire(crate::coffre::JETON));
+    coffre.enregistrer(JETON).unwrap();
+    let moteur = ouvrir(&dossier.path().join("donnees"), &serveur.adresse, coffre, Box::new(|_| {}), Box::new(|_| {}));
+    moteur.installer(APP).unwrap();
+    assert_eq!(fini(&moteur, APP).problem.unwrap().message, "GitHub limite le nombre de demandes. Réessaie dans 10 min.");
 
     let monde = Monde::new(); // le dépôt existe, sans version
     let moteur = monde.moteur();

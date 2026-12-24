@@ -200,7 +200,7 @@ fn se_connecter_par_code_puis_renouveler() {
     assert!(matches!(block_on(moteur.reconnaitre()), Err(Erreur::Reponse(_))));
     monde.faux.lock().unwrap().comptes.push((SECOND, true));
     monde.faux.lock().unwrap().panne = Some(("/user", "403 Forbidden", "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1\r\n"));
-    assert!(matches!(block_on(moteur.reconnaitre()), Err(Erreur::Limite(_))));
+    assert!(matches!(block_on(moteur.reconnaitre()), Err(Erreur::Limite { .. })));
     assert!(moteur.compte().is_some() && monde.coffre.jeton().is_some());
     monde.faux.lock().unwrap().panne = None;
 
