@@ -102,7 +102,13 @@ export function repoOf(address: string): string | undefined {
 
 /** L'adresse d'un site, complète. Un mot de passe dedans serait publié, et le launcher refuserait la ligne. */
 export function siteOf(address: string): URL {
-  const url = new URL(/^https?:\/\//i.test(address) ? address : `https://${address}`);
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//i.test(address) ? address : `https://${address}`);
+  } catch {
+    // Le navigateur ne dit que « Invalid URL » : la phrase du launcher (bibliotheque.rs).
+    throw new Error('Cette adresse n’est pas reconnue. Donne celle d’un dépôt GitHub (https://github.com/nom/projet) ou d’un site.');
+  }
   if (url.username || url.password) throw new Error('Cette adresse contient un identifiant ou un mot de passe : enlève-le.');
   return url;
 }

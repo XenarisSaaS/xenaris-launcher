@@ -77,7 +77,7 @@ export function Shell() {
             <path d="M2.5 5h13M2.5 9h13M2.5 13h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
           </svg>
         </button>
-        <a href={link.library} className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
+        <a href={link.library} className="reach flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
           <Logo className="size-6" />
           Xenaris Launcher
         </a>

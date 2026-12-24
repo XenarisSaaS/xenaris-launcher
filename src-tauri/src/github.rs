@@ -83,8 +83,11 @@ pub enum Erreur {
     },
     SansVersion,
     JetonRefuse,
-    /// Minutes à attendre
-    Limite(u64),
+    /// Minutes à attendre. Sans compte, la limite est bien plus basse : se connecter aide.
+    Limite {
+        minutes: u64,
+        jeton: bool,
+    },
     Reponse(String),
 }
 
@@ -103,9 +106,10 @@ impl From<Erreur> for Problem {
             Erreur::Introuvable { jeton: true } => Self::dire("Introuvable, ou ton compte GitHub n’y est pas invité. Demande à son auteur."),
             Erreur::SansVersion => Self::dire("Aucune version n’est encore publiée. Il n’y a rien à installer pour l’instant."),
             Erreur::JetonRefuse => Self::dire("GitHub t’a déconnecté. Reconnecte-toi dans les réglages."),
-            Erreur::Limite(minutes) => {
+            Erreur::Limite { minutes, jeton: false } => {
                 Self::dire(format!("GitHub limite le nombre de demandes. Réessaie dans {minutes} min, ou connecte-toi avec GitHub dans les réglages."))
             }
+            Erreur::Limite { minutes, jeton: true } => Self::dire(format!("GitHub limite le nombre de demandes. Réessaie dans {minutes} min.")),
             Erreur::Reponse(detail) => Self::avec("GitHub a répondu de travers. Réessaie dans quelques minutes.", detail),
         }
     }
@@ -367,7 +371,7 @@ impl Github {
         };
         let code = reponse.status();
         match self.refus(code, reponse.headers()) {
-            refus @ (Erreur::JetonRefuse | Erreur::Limite(_)) => Err(refus),
+            refus @ (Erreur::JetonRefuse | Erreur::Limite { .. }) => Err(refus),
             _ => Ok((code.as_u16(), serde_json::from_slice(&lire(reponse).await?).unwrap_or(Value::Null))),
         }
     }
@@ -414,7 +418,7 @@ impl Github {
             nombre("x-ratelimit-remaining").filter(|reste| *reste == 0).and_then(|_| nombre("x-ratelimit-reset")).map(|fin| fin.saturating_sub(maintenant))
         });
         match (code.as_u16(), limite) {
-            (403 | 429, Some(secondes)) => Erreur::Limite(secondes.div_ceil(60).max(1)),
+            (403 | 429, Some(secondes)) => Erreur::Limite { minutes: secondes.div_ceil(60).max(1), jeton: self.jeton().is_some() },
             (401, _) => Erreur::JetonRefuse,
             (403 | 404, _) => Erreur::Introuvable { jeton: self.jeton().is_some() },
             _ => Erreur::Reponse(format!("code {code}")),
@@ -450,8 +454,9 @@ const WORKFLOW: &str = ".github/workflows/xenaris.yml";
 /// d'autre, même si l'interface le demandait : ni un autre fichier, ni une autre branche, ni une étiquette, ni les réglages d'un dépôt.
 fn permis(methode: &str, chemin: &str, corps: Option<&Value>, catalogue: Option<&str>) -> bool {
     let simple = chemin.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./?=&%,:".contains(&c));
-    let (route, _) = chemin.split_once('?').unwrap_or((chemin, ""));
-    if !simple || route.split('/').any(|m| m.is_empty() || m == "." || m == ".." || m.to_ascii_lowercase().contains("%2")) {
+    let (route, question) = chemin.split_once('?').map_or((chemin, false), |(route, _)| (route, true));
+    // Une écriture dit tout dans son corps, que les règles plus bas relisent : « ?branch=… » y échapperait.
+    if !simple || (question && methode != "GET") || route.split('/').any(|m| m.is_empty() || m == "." || m == ".." || m.to_ascii_lowercase().contains("%2")) {
         return false;
     }
     let champ = |nom: &str| corps.and_then(|c| c[nom].as_str()).unwrap_or_default();
@@ -503,6 +508,10 @@ mod tests {
             ("PUT", "repos/a/b/pulls/1/merge", rien()),
             ("PUT", "repos/a/b/contents/catalogue.json", rien()),
             ("PUT", "repos/a/launcher/contents/catalogue.json", json!({ "branch": "autre" })),
+            ("PUT", "repos/a/launcher/contents/catalogue.json?branch=autre", json!({ "content": "", "sha": "1" })),
+            ("PUT", "repos/a/b/contents/.github/workflows/xenaris.yml?branch=main", json!({ "branch": BRANCHE })),
+            ("POST", "repos/a/b/git/refs?ref=refs/heads/main", json!({ "ref": "refs/heads/xenaris/publication" })),
+            ("POST", "repos/a/b/pulls?head=pirate:main", json!({ "head": BRANCHE })),
             ("PUT", "repos/a/launcher/contents/src-tauri/src/lib.rs", rien()),
             ("PUT", "repos/a/b/contents/.github/workflows/xenaris.yml", rien()),
             ("PUT", "repos/a/b/contents/.github/workflows/ci.yml", json!({ "branch": BRANCHE })),

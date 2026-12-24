@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
-import type { App, Commands, Connection, Settings } from '../contrat.ts';
+import type { App, AppState, Commands, Connection, Settings } from '../contrat.ts';
 import type { Bridge } from '../pont.ts';
 import type { Gesture } from '../lib/action.ts';
 import { createAdmin } from './admin.ts';
@@ -52,12 +52,20 @@ export function createLauncher(bridge: Bridge) {
     set({ library });
   };
 
+  /**
+   * Des nouvelles d'une application. Une version lue sans problème veut dire qu'une recherche vient de réussir (celle du launcher,
+   * toute seule) : la phrase d'une recherche ratée avant elle n'est plus vraie.
+   */
+  const heard = (next: AppState) => {
+    tell({ type: 'state', state: next, at: performance.now() });
+    if (typeof state.refresh === 'object' && next.latest && !next.problem && next.status !== 'working') set({ refresh: undefined });
+  };
   let listening = false;
   const load = async () => {
     try {
       // Écouter d'abord : un changement survenu pendant la lecture de la liste n'est pas perdu.
       if (!listening) {
-        await bridge.listen({ state: (next) => tell({ type: 'state', state: next, at: performance.now() }), apps: () => void load(), account });
+        await bridge.listen({ state: heard, apps: () => void load(), account });
         listening = true;
       }
       tell({ type: 'asked-list' });

@@ -113,7 +113,7 @@ function Hero({ app }: { app: App }) {
         <h1 tabIndex={-1} className={`text-balance wrap-anywhere ${info.name.length > LONG ? 'title-hero-long line-clamp-4 max-w-xl pb-1' : 'title-hero'}`}>
           {info.name}
         </h1>
-        {info.tagline && <p className="mt-3 max-w-[44ch] text-[17px] leading-snug text-pretty text-ink-2">{info.tagline}</p>}
+        {info.tagline && <p className="mt-3 max-w-[44ch] text-[17px] leading-snug text-pretty wrap-anywhere text-ink-2">{info.tagline}</p>}
         <div className="mt-7 flex flex-wrap items-center gap-2.5">
           {/* Étroit : le menu reste à côté du bouton, sauf si un troisième doit prendre la ligne suivante. */}
           <MainButton app={app} ref={main} className={`${side ? 'w-full' : 'flex-1'} sm:w-88 sm:flex-none`} />
@@ -211,7 +211,7 @@ function Facts({ app }: { app: App }) {
         ))}
       </dl>
       {info.repo && latest && state.status !== 'unavailable' && (
-        <button type="button" onClick={() => launcher.run('open_page', info.id)} className="text-[13px] font-medium text-ink-2 underline decoration-line decoration-1 underline-offset-4 transition-colors hover:text-ink hover:decoration-ink">
+        <button type="button" onClick={() => launcher.run('open_page', info.id)} className="reach text-[13px] font-medium text-ink-2 underline decoration-line decoration-1 underline-offset-4 transition-colors hover:text-ink hover:decoration-ink">
           Toutes les versions
         </button>
       )}

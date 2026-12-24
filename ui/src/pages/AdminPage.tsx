@@ -194,7 +194,7 @@ function SignIn({ home, client, admin, onChange }: LineProps & { home: string; c
         ) : (
           <>
             Sans ce réglage, ils doivent créer un jeton. À faire une seule fois :{' '}
-            <button type="button" onClick={() => launcher.openGithub(NEW_APP(home))} className="font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink">
+            <button type="button" onClick={() => launcher.openGithub(NEW_APP(home))} className="reach font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink">
               crée ton application GitHub
             </button>
             , coche « Enable Device Flow », installe-la sur les comptes de tes dépôts, puis colle son Client ID ici.
