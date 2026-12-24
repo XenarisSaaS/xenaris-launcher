@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fabrique l'APK du launcher, de l'interface à la signature. Il faut Node 24, Java 17 ou plus, et un SDK Android ; ni Gradle ni Android Studio.
 #
-#   ANDROID_HOME              le SDK ; la dernière plateforme et les derniers outils présents servent
+#   ANDROID_HOME              le SDK ; la plateforme 36 et les outils 36.x s'ils y sont (ceux des essais), sinon les plus récents, avec un avis
 #   LAUNCHER_DEPOT            « propriétaire/dépôt » du catalogue et des mises à jour ; vide : fabriqué à la main, il n'en cherche pas
 #   VERSION                   v1.4.0 ; sinon, celle de package.json
 #   ANDROID_CLE               la clé de signature (.p12 ou .jks, voir cle.sh) ; sans elle, une clé d'essai est créée
@@ -20,14 +20,26 @@ arreter() { echo "$*" >&2; exit 1; }
 # ---------------------------------------------------------------- Les outils
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}
 dernier() { find "$sdk/$1" -mindepth 1 -maxdepth 1 -name "$2" 2>/dev/null | grep -E "$3" | sort -V | tail -n 1; }
-outils=$(dernier build-tools '*' '/[0-9]+(\.[0-9]+)+$' || true)
-plateforme=$(dernier platforms 'android-*' '/android-[0-9]+(\.[0-9]+)?$' || true)
+# Toujours la même fabrication : la version avec laquelle la coquille est essayée, même si le SDK en a reçu une plus récente.
+essayee=36
+outils=$(dernier build-tools "$essayee.*" '/[0-9]+(\.[0-9]+)+$' || true)
+[ -n "$outils" ] || outils=$(dernier build-tools '*' '/[0-9]+(\.[0-9]+)+$' || true)
+plateforme=$sdk/platforms/android-$essayee
+[ -f "$plateforme/android.jar" ] || plateforme=$(dernier platforms 'android-*' '/android-[0-9]+(\.[0-9]+)?$' || true)
 if [ -z "$outils" ] || [ ! -f "$plateforme/android.jar" ]; then
   absent="Aucun SDK Android dans « $sdk ». Dis où il est avec ANDROID_HOME."
   [ "${1:-}" != --verifier ] || { echo "$absent L'APK n'a pas été construit."; exit 0; }
   arreter "$absent"
 fi
 android=$plateforme/android.jar
+# Une plateforme jamais essayée peut faire dire à javac des choses nouvelles : elles s'affichent, sans arrêter une publication.
+strict=(-Werror)
+if [ "$(basename "$plateforme")" != "android-$essayee" ] || [[ $(basename "$outils") != "$essayee".* ]]; then
+  strict=()
+  avis="Fabriqué avec $(basename "$plateforme") et les outils $(basename "$outils"), pas avec la version $essayee des essais : installe « platforms;android-$essayee » et « build-tools;$essayee.0.0 »."
+  [ -z "${GITHUB_ACTIONS:-}" ] || echo "::warning title=SDK Android jamais essayé::$avis"
+  echo "Avis : $avis" >&2
+fi
 
 # ---------------------------------------------------------------- La version et le dépôt
 version=${VERSION:-$(node -p 'require(process.argv[1]).version' "$racine/package.json")}
@@ -45,6 +57,9 @@ nom=xenaris-launcher-android
 if [ -n "${ANDROID_CLE:-}" ]; then
   [ -f "$ANDROID_CLE" ] || arreter "La clé « $ANDROID_CLE » n'existe pas."
   [ -n "${ANDROID_CLE_MOT_DE_PASSE:-}" ] || arreter "Il manque ANDROID_CLE_MOT_DE_PASSE."
+  # Avant de tout fabriquer, et en une phrase : sinon apksigner le dit à la fin, par une trace Java.
+  export ANDROID_CLE_MOT_DE_PASSE
+  keytool -list -keystore "$ANDROID_CLE" -storepass:env ANDROID_CLE_MOT_DE_PASSE >/dev/null 2>&1 || arreter "ANDROID_CLE_MOT_DE_PASSE n'ouvre pas la clé « $ANDROID_CLE »."
 else
   # Le nom du fichier le dit : cet APK ne remplacera jamais celui d'une vraie version, signé avec une autre clé.
   nom=$nom-essai
@@ -73,7 +88,7 @@ printf '<resources><string name="depot" translatable="false">%s</string></resour
 dire "Coquille"
 mapfile -t sources < <(find "$ici/src" "$travail/java" -name '*.java')
 # Sans « deprecation » : une plateforme Android plus récente en ajoute, et une version ne doit pas échouer pour ça.
-javac --release 17 -Xlint:all,-deprecation -Werror -encoding UTF-8 -cp "$android" -d "$travail/classes" "${sources[@]}"
+javac --release 17 -Xlint:all,-deprecation "${strict[@]}" -encoding UTF-8 -cp "$android" -d "$travail/classes" "${sources[@]}"
 mapfile -t classes < <(find "$travail/classes" -name '*.class')
 java -cp "$outils/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$android" --output "$travail/dex" "${classes[@]}"
 (cd "$travail/dex" && zip -q -X "$travail/nu.apk" classes*.dex)

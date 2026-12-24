@@ -144,7 +144,8 @@ h3 {
   display: none;
   position: absolute;
   top: -0.5rem;
-  right: -2.5rem;
+  /* Dépasse de la colonne (62rem), sans sortir de la fenêtre ni passer sous sa barre de défilement : la page ne défile pas de côté. */
+  right: calc(-1 * min(2.5rem, max(50vw - 31rem, 0px) + 0.25rem));
   width: min(27rem, 38vw);
   aspect-ratio: 1;
   pointer-events: none;
@@ -250,6 +251,13 @@ h3 {
 @keyframes wait {
   to {
     opacity: 0.45;
+  }
+}
+/* Sans JavaScript, rien n'arrivera : seule reste la phrase qui le dit (noscript). */
+@media (scripting: none) {
+  .ghost,
+  .wait {
+    display: none;
   }
 }
 /* Le bouton arrive : un fondu, sans déplacement. */
@@ -373,8 +381,7 @@ a.button.main {
   overflow-wrap: normal;
 }
 .panel,
-.chip,
-.menu {
+.chip {
   border-radius: 10px;
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--line);
@@ -533,16 +540,6 @@ a.button.main {
   border: 1.5px solid var(--ink-2);
   border-bottom: 0;
   border-radius: 0.25rem 0.25rem 0 0;
-}
-.menu {
-  display: flex;
-  flex-direction: column;
-  width: min(100%, 12.5rem);
-  padding: 0.25rem;
-}
-.menu span {
-  padding: 0.1875rem 0.5rem;
-  border-radius: 5px;
 }
 
 .command {

@@ -22,6 +22,12 @@ cle=$dossier/android.p12
 secret=$dossier/android.mot-de-passe
 mkdir -p "$dossier"
 
+# Coupé entre les deux rangements d'une première fois : le mot de passe est rangé, la clé attend encore sous son nom provisoire. Si ce mot
+# de passe l'ouvre, c'est bien elle : on finit de la ranger.
+if [ -f "$secret" ] && [ ! -e "$cle" ] && [ -f "$cle.nouveau" ] && MOT_DE_PASSE=$(cat "$secret") keytool -list -keystore "$cle.nouveau" -storepass:env MOT_DE_PASSE >/dev/null 2>&1; then
+  mv "$cle.nouveau" "$cle"
+fi
+
 if [ -f "$cle" ] && [ -f "$secret" ]; then
   echo "Clé reprise : $cle"
 elif [ -e "$cle" ] || [ -e "$secret" ]; then
@@ -29,11 +35,15 @@ elif [ -e "$cle" ] || [ -e "$secret" ]; then
   echo "Il manque « $cle » ou « $secret ». Remets-le depuis ta sauvegarde : une nouvelle clé couperait les mises à jour." >&2
   exit 1
 else
+  # Rien n'a encore servi : les restes d'une création coupée (clé à moitié écrite, mot de passe pas rangé) ne valent rien.
+  rm -f "$cle.nouveau" "$secret.nouveau"
   MOT_DE_PASSE=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
   export MOT_DE_PASSE
   keytool -genkeypair -keystore "$cle.nouveau" -storetype PKCS12 -storepass:env MOT_DE_PASSE -alias xenaris \
     -keyalg RSA -keysize 4096 -validity 36500 -dname 'CN=Xenaris Launcher'
-  printf '%s' "$MOT_DE_PASSE" >"$secret"
+  # Le mot de passe d'abord, en entier, puis la clé : coupé entre les deux, la relance finit le travail (ci-dessus).
+  printf '%s' "$MOT_DE_PASSE" >"$secret.nouveau"
+  mv "$secret.nouveau" "$secret"
   mv "$cle.nouveau" "$cle"
   echo "Clé créée : $cle"
   echo "Son mot de passe : $secret"
