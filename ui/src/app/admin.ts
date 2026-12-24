@@ -87,6 +87,8 @@ export function createAdmin({ github, reloadCatalogue, openGithub }: Pick<Launch
     const path = repoOf(address);
     if (!path) {
       const url = siteOf(address);
+      // Un dépôt écrit à moitié n'est pas un site : la phrase du launcher (bibliotheque.rs), pas une ligne « github.com » chez tout le monde.
+      if (/^(www\.)?github\.com$/i.test(url.host)) throw new Error('Il manque le nom du dépôt : https://github.com/nom/projet.');
       return write(`Ajoute ${url.host}`, (catalogue) => {
         const next = addSite(catalogue, url);
         if (next === catalogue) throw new Error('Ce site est déjà dans le catalogue.');

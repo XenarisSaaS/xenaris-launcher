@@ -58,6 +58,10 @@ test('un lien suffit, et rien d’écrit entre-temps n’est perdu', async () =>
   await admin.addAddress('exemple.fr');
   assert.equal(saved().apps[1]?.url, 'https://exemple.fr/');
   await assert.rejects(admin.addAddress('https://moi:secret@exemple.fr'), /mot de passe/);
+  // Ni un dépôt écrit à moitié, ni une adresse illisible ne deviennent un site du catalogue ; la phrase est celle du launcher.
+  await assert.rejects(admin.addAddress('github.com/a'), /^Error: Il manque le nom du dépôt : https:\/\/github\.com\/nom\/projet\.$/);
+  for (const unreadable of ['exemple.fr:port', 'https://', 'https://exa%mple.fr']) await assert.rejects(admin.addAddress(unreadable), /^Error: Cette adresse n’est pas reconnue\./);
+  assert.equal(saved().apps.length, 2);
 });
 
 test('un catalogue abîmé n’est jamais écrasé', async () => {
