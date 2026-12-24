@@ -28,13 +28,19 @@ let calm = false;
 export const calmTransitions = (on: boolean) => void (calm = on);
 
 /**
+ * WebKitGTK (Linux) plante quand une transition de page démarre sans accélération graphique, un réglage courant avec les cartes NVIDIA
+ * (WEBKIT_DISABLE_COMPOSITING_MODE=1). Rien ne dit à la page si elle est accélérée : sous Linux hors Chromium, la page change d'un coup.
+ */
+const fragile = /Linux/.test(navigator.userAgent) && !/Chrom|Android/.test(navigator.userAgent);
+
+/**
  * La page change dans une transition du navigateur (View Transitions) quand il sait le faire : l'ancienne s'efface, la nouvelle
  * arrive (index.css). Sinon, ou si l'utilisateur a demandé moins de mouvement, elle change d'un coup, comme avant.
  * La transition ne retient rien : la nouvelle page est déjà là, cliquable, pendant qu'elle se joue.
  */
 export function withTransition(update: () => void) {
   const still = calm || matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('opening');
-  if (still || typeof document.startViewTransition !== 'function') return update();
+  if (still || fragile || typeof document.startViewTransition !== 'function') return update();
   try {
     const transition = document.startViewTransition(() => flushSync(update));
     // Une transition coupée par la suivante n'est pas une erreur.
