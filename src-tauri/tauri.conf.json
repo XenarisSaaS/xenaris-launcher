@@ -25,13 +25,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "rpm", "appimage", "nsis"],
+    "targets": ["deb", "rpm", "appimage", "nsis", "dmg"],
     "publisher": "Xenaris",
     "copyright": "© 2026 Xenaris",
     "category": "Utility",
     "shortDescription": "Installe, ouvre et met à jour les applications de Xenaris",
     "longDescription": "Un seul endroit pour installer, ouvrir et garder à jour les applications de Xenaris, et celles que tu ajoutes par leur adresse.",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "linux": {
       "deb": {
         "section": "utils",
@@ -42,6 +42,10 @@
         "desktopTemplate": "paquets/launcher.desktop",
         "compression": { "type": "zstd", "level": 19 }
       }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
     },
     "windows": {
       "nsis": {

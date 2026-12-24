@@ -605,12 +605,13 @@ impl Moteur {
     async fn lancer_programme(self: &Arc<Self>, info: &AppInfo) -> Result<(), Echec> {
         let fiche = self.fiche(&info.id).ok_or_else(|| Echec::dire(format!("{} n’est pas installée.", info.name)))?;
         let (programme, journal) = (self.place(&info.id).programme(&fiche.actuelle), self.suivi(&info.id, "log"));
+        let ouvert = programme.clone();
         let lance = a_part(move || Ok(processus::lancer(&programme, &journal))).await?;
         let enfant = match lance {
             Ok(enfant) => enfant,
             Err(erreur) => return self.revenir(&info.id, &erreur.to_string()).map_or(Ok(()), |probleme| Err(Echec::Probleme(probleme))),
         };
-        let processus = Processus::de(enfant.id());
+        let processus = Processus::de(enfant.id()).map(|processus| processus.ouvert(&ouvert));
         let _ = donnees::ecrire(&self.suivi(&info.id, "json"), &processus);
         self.changer(&info.id, |s| (s.tourne, s.processus, s.arret) = (true, processus.clone(), false));
         self.surveiller(info.id.clone(), Some(enfant), processus);

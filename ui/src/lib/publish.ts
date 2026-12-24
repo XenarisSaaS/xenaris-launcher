@@ -150,8 +150,30 @@ function flutter(folder: string, paths: readonly string[], name: string, branch:
 
 `;
   }
+  if (has('macos')) {
+    jobs.push('macos');
+    targets.push('macOS');
+    text += `  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      ${CHECKOUT}
+      ${setup}
+      # Pour Intel et Apple Silicon à la fois. Sans compte Apple Developer : signée « pour cet ordinateur », ce qui suffit au launcher.
+      - name: Construction
+        working-directory: ${folder}
+        run: |
+          flutter pub get
+          flutter build macos --release --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER"
+          mkdir image
+          cp -R build/macos/Build/Products/Release/*.app image/
+          hdiutil create -volname '${name}' -srcfolder image -ov -format UDZO "$GITHUB_WORKSPACE/${name}-macos-universal.dmg"
+      ${upload('macos', `${name}-macos-universal.dmg`)}
+
+`;
+  }
   if (jobs.length === 0) return undefined;
-  return { kind: 'Flutter', targets: targets.join(' et '), workflow: head(branch) + text + publish(jobs), signed: has('android') };
+  return { kind: 'Flutter', targets: targets.length > 2 ? `${targets.slice(0, -1).join(', ')} et ${targets.at(-1)}` : targets.join(' et '), workflow: head(branch) + text + publish(jobs), signed: has('android') };
 }
 
 const INSTALL: [lock: string, install: string, run: string][] = [
@@ -178,6 +200,11 @@ function tauri(folder: string, paths: readonly string[], branch: string): Recipe
           - systeme: Linux
             machine: ubuntu-22.04
             paquet: appimage
+          # Un seul paquet pour Intel et Apple Silicon. Sans compte Apple Developer : signature ad hoc, ce qui suffit au launcher.
+          - systeme: macOS
+            machine: macos-15
+            paquet: dmg
+            cible: --target universal-apple-darwin
     steps:
       ${CHECKOUT}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -189,17 +216,22 @@ function tauri(folder: string, paths: readonly string[], branch: string): Recipe
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+      - name: Les deux processeurs des Mac
+        if: runner.os == 'macOS'
+        working-directory: ${folder}
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Construction
         working-directory: ${project}
         run: |
           ${install}
-          ${run} tauri build --bundles \${{ matrix.paquet }} --config "{\\"version\\":\\"$VERSION\\"}"
+          ${run} tauri build --bundles \${{ matrix.paquet }} \${{ matrix.cible }} --config "{\\"version\\":\\"$VERSION\\",\\"bundle\\":{\\"macOS\\":{\\"signingIdentity\\":\\"-\\"}}}"
       ${upload('paquet-${{ matrix.systeme }}', `|
             **/target/release/bundle/nsis/*-setup.exe
-            **/target/release/bundle/appimage/*.AppImage`)}
+            **/target/release/bundle/appimage/*.AppImage
+            **/target/universal-apple-darwin/release/bundle/dmg/*.dmg`)}
 
 `;
-  return { kind: 'Tauri', targets: 'Windows et Linux', workflow: head(branch) + text + publish(['paquets']), signed: false };
+  return { kind: 'Tauri', targets: 'Windows, Linux et macOS', workflow: head(branch) + text + publish(['paquets']), signed: false };
 }
 
 /** La recette d'un projet, d'après ses fichiers. undefined : pas de modèle pour lui. */

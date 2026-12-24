@@ -60,9 +60,11 @@ fn creer_fenetre(app: &AppHandle, visible: bool) -> tauri::Result<()> {
 fn creer_icone(app: &AppHandle) -> tauri::Result<()> {
     let entree = |id, texte| MenuItem::with_id(app, id, texte, true, None::<&str>);
     let menu = Menu::with_items(app, &[&entree("ouvrir", "Ouvrir Xenaris Launcher")?, &entree("quitter", "Quitter")?])?;
-    TrayIconBuilder::with_id("launcher")
-        .icon(app.default_window_icon().cloned().ok_or(tauri::Error::WindowNotFound)?)
-        .title("Xenaris Launcher")
+    let icone = TrayIconBuilder::with_id("launcher").icon(app.default_window_icon().cloned().ok_or(tauri::Error::WindowNotFound)?);
+    // Sous macOS, le titre s'écrirait en toutes lettres dans la barre des menus, à côté de l'icône.
+    #[cfg(not(target_os = "macos"))]
+    let icone = icone.title("Xenaris Launcher");
+    icone
         .tooltip("Xenaris Launcher")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -83,13 +85,14 @@ fn zone_de_notification() -> bool {
 }
 
 /// Jamais sous les yeux de quelqu'un : une fenêtre ouverte garde sa version. Seul l'installateur Windows doit fermer le launcher pour
-/// travailler ; il le fait à l'ouverture, ou quand la fenêtre est cachée.
+/// travailler ; il le fait à l'ouverture, ou quand la fenêtre est cachée. Ailleurs, le fichier AppImage (Linux) ou le dossier `.app`
+/// (macOS) est remplacé sur place.
 async fn se_mettre_a_jour(app: &AppHandle, moteur: &Moteur, ouverture: bool) -> Option<()> {
     let depot = soi::DEPOT.filter(|_| moteur.mises_a_jour_seules())?;
     let cachee = || app.get_webview_window("principale").is_none_or(|f| !f.is_visible().unwrap_or(true));
-    let appimage = systeme::appimage();
+    let sur_place = if cfg!(target_os = "macos") { systeme::paquet() } else { systeme::appimage() };
     // Installé par un paquet .deb ou .rpm : remplacer ses fichiers demanderait un mot de passe.
-    let possible = if cfg!(windows) { ouverture || cachee() } else { appimage.is_some() };
+    let possible = if cfg!(windows) { ouverture || cachee() } else { sur_place.is_some() };
     if !possible {
         return None;
     }
@@ -103,12 +106,26 @@ async fn se_mettre_a_jour(app: &AppHandle, moteur: &Moteur, ouverture: bool) -> 
         installateur.spawn().ok()?;
         app.exit(0);
     } else {
-        soi::remplacer(&recu, &appimage?).ok()?;
+        #[cfg(target_os = "macos")]
+        installation::mac::remplacer_launcher(&recu, &sur_place?).ok()?;
+        #[cfg(not(target_os = "macos"))]
+        soi::remplacer(&recu, &sur_place?).ok()?;
         if demarre_discret() && cachee() {
             app.restart(); // avec les mêmes arguments : il reste caché
         }
     }
     None
+}
+
+/// macOS : un clic sur l'icône du Dock, alors que la fenêtre est fermée.
+#[cfg(target_os = "macos")]
+fn redemande(evenement: &tauri::RunEvent) -> bool {
+    matches!(evenement, tauri::RunEvent::Reopen { .. })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn redemande(_: &tauri::RunEvent) -> bool {
+    false
 }
 
 fn demarre_discret() -> bool {
@@ -202,6 +219,11 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Xenaris Launcher n’a pas pu démarrer");
+        .build(tauri::generate_context!())
+        .expect("Xenaris Launcher n’a pas pu démarrer")
+        .run(|app, evenement| {
+            if redemande(&evenement) {
+                montrer(app);
+            }
+        });
 }

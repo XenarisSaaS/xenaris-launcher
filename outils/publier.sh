@@ -3,7 +3,9 @@
 #   1. crée le dépôt GitHub public (ses fichiers et son catalogue sont visibles de tous ; tes applications privées, non)
 #   2. crée la clé qui signe les applications Android et la confie à GitHub
 #   3. ouvre la page de téléchargement
-#   4. publie la version : Windows, Android et Linux
+#   4. publie la toute première version : Windows, macOS, Android et Linux
+# Les versions suivantes ne passent plus par ici : sur GitHub, Actions → « Nouvelle version » calcule le numéro, pose l'étiquette et
+# publie (.github/workflows/version.yml).
 set -euo pipefail
 
 DEPOT=${DEPOT:-XenarisSaaS/xenaris-launcher}
@@ -54,7 +56,7 @@ code() {
   paquet=$(mktemp)
   sed '1,/^__CODE__$/d' "$MOI" | base64 -d >"$paquet"
   if [[ -d $DOSSIER/.git ]]; then
-    git -C "$DOSSIER" fetch -q "$paquet" main && melanger FETCH_HEAD ours || arret "Le dossier $DOSSIER a des changements qui ne se mélangent pas avec cette version."
+    { git -C "$DOSSIER" fetch -q "$paquet" main && melanger FETCH_HEAD ours; } || arret "Le dossier $DOSSIER a des changements qui ne se mélangent pas avec cette version."
   else
     git clone -q -b main "$paquet" "$DOSSIER" || arret "Le dossier $DOSSIER existe déjà et n'est pas ce projet."
     git -C "$DOSSIER" remote set-url origin "https://github.com/$DEPOT.git"
@@ -88,7 +90,7 @@ main() {
   [[ $(git config remote.origin.url) == "https://github.com/$DEPOT.git" ]] || arret "Le dossier $DOSSIER appartient à un autre dépôt : $(git config remote.origin.url)."
   # Le catalogue a pu changer depuis la page Administration.
   if git ls-remote --exit-code -q origin main >/dev/null 2>&1; then
-    git fetch -q origin main && melanger origin/main theirs || arret "Le dépôt en ligne ne se mélange pas avec cette version."
+    { git fetch -q origin main && melanger origin/main theirs; } || arret "Le dépôt en ligne ne se mélange pas avec cette version."
   fi
   if ! git push -q -u origin main; then
     gh auth refresh -h github.com -s workflow # le projet contient des workflows : GitHub demande une autorisation de plus
@@ -102,7 +104,7 @@ main() {
   gh api "repos/$DEPOT/pages" >/dev/null 2>&1 || gh api -X POST "repos/$DEPOT/pages" -f build_type=workflow >/dev/null || arret "GitHub refuse d'ouvrir la page de téléchargement."
   gh workflow run site.yml -R "$DEPOT" || arret "La page de téléchargement ne part pas."
 
-  etape "4/5 Version ${VERSION#v} : Windows, Android, Linux (compte une demi-heure, laisse tourner)"
+  etape "4/5 Version ${VERSION#v} : Windows, macOS, Android, Linux (compte une demi-heure, laisse tourner)"
   if ! publiee; then
     local id="" _
     id=$(fabrication)
@@ -143,4 +145,6 @@ main() {
 
 main
 exit
+# Ce qui suit n'est jamais exécuté : c'est le code, lu par « code » plus haut.
+# shellcheck disable=SC2317
 __CODE__

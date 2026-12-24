@@ -6,6 +6,7 @@ use crate::github::Fichier;
 pub enum Systeme {
     Linux,
     Windows,
+    Mac,
     Autre,
 }
 
@@ -21,6 +22,7 @@ impl Ordinateur {
         let systeme = match std::env::consts::OS {
             "linux" => Systeme::Linux,
             "windows" => Systeme::Windows,
+            "macos" => Systeme::Mac,
             _ => Systeme::Autre,
         };
         Self { systeme, processeur: std::env::consts::ARCH }
@@ -33,13 +35,21 @@ pub enum Format {
     Nsis,
     Msi,
     Zip,
+    /// macOS : une image disque, avec le dossier `.app` dedans.
+    Dmg,
+    /// macOS : le dossier `.app` dans une archive `.app.tar.gz` (celle que Tauri fabrique pour ses mises à jour).
+    AppTar,
+    /// macOS : le dossier `.app` dans une archive `.zip`. À part de `Zip` : un `.app` a des liens et des droits, que macOS sait remettre.
+    ZipMac,
 }
 
-/// `.AppImage` sous Linux ; sous Windows, l'installateur `*-setup.exe`, sinon `.msi`, sinon une archive `.zip` qui dit être pour Windows.
+/// `.AppImage` sous Linux ; sous Windows, l'installateur `*-setup.exe`, sinon `.msi`, sinon une archive `.zip` qui dit être pour Windows ;
+/// sous macOS, `.dmg`, sinon `.app.tar.gz`, sinon une archive `.zip` qui dit être pour Mac.
 pub fn choisir(ordinateur: Ordinateur, fichiers: &[Fichier]) -> Option<(Format, &Fichier)> {
     let parmi = |format, convient: fn(&str) -> bool| {
-        let bon = |f: &&Fichier| convient(&f.name.to_ascii_lowercase()) && pour_ce_processeur(&f.name, ordinateur.processeur);
-        fichiers.iter().find(bon).map(|f| (format, f))
+        let candidats = fichiers.iter().filter(|f| convient(&f.name.to_ascii_lowercase()));
+        // Le plus précis d'abord ; à égalité, le premier publié.
+        candidats.filter_map(|f| Some((rang(&f.name, ordinateur)?, f))).min_by_key(|(rang, _)| *rang).map(|(_, f)| (format, f))
     };
     match ordinateur.systeme {
         Systeme::Linux => parmi(Format::AppImage, |nom| nom.ends_with(".appimage")),
@@ -47,6 +57,9 @@ pub fn choisir(ordinateur: Ordinateur, fichiers: &[Fichier]) -> Option<(Format, 
             // « projet-1.0.zip » peut être n'importe quoi : du code source, une version pour Mac…
             parmi(Format::Zip, |nom| nom.ends_with(".zip") && mots(nom).any(|m| matches!(m, "win" | "windows" | "win64" | "win32" | "winx64" | "portable")))
         }),
+        Systeme::Mac => parmi(Format::Dmg, |nom| nom.ends_with(".dmg"))
+            .or_else(|| parmi(Format::AppTar, |nom| nom.ends_with(".app.tar.gz")))
+            .or_else(|| parmi(Format::ZipMac, |nom| nom.ends_with(".zip") && mots(nom).any(|m| matches!(m, "mac" | "macos" | "macosx" | "osx" | "darwin")))),
         Systeme::Autre => None,
     }
 }
@@ -55,18 +68,31 @@ fn mots(nom: &str) -> impl Iterator<Item = &str> {
     nom.split(|c: char| !c.is_ascii_alphanumeric())
 }
 
-/// Un fichier qui ne dit rien est pour x86_64 : c'est l'usage, et les autres processeurs sont toujours nommés.
-fn pour_ce_processeur(nom: &str, processeur: &str) -> bool {
+/// Le fichier va-t-il à ce processeur, et à quel point (0 : c'est écrit) ? `None` : il est pour un autre.
+///
+/// Un fichier qui ne dit rien est pour x86_64 : c'est l'usage, et les autres processeurs sont toujours nommés. Sauf sous macOS, où
+/// il est le plus souvent universel : il est pris faute de mieux, après celui qui nomme ce processeur et celui qui se dit universel.
+fn rang(nom: &str, ordinateur: Ordinateur) -> Option<u8> {
     let nom = nom.to_ascii_lowercase().replace("x86_64", "x64").replace("x86-64", "x64");
+    let mac = ordinateur.systeme == Systeme::Mac;
     let annonce = mots(&nom).find_map(|mot| match mot {
         "x64" | "amd64" | "win64" | "winx64" => Some("x86_64"),
         "arm64" | "aarch64" => Some("aarch64"),
         "x86" | "i386" | "i686" | "ia32" => Some("x86"),
         "arm" | "armhf" | "armv7" | "armv7l" => Some("arm"),
         "riscv64" => Some("riscv64"),
+        "intel" if mac => Some("x86_64"),
+        "silicon" if mac => Some("aarch64"),
+        "universal" if mac => Some("universel"),
         _ => None,
     });
-    annonce.unwrap_or("x86_64") == processeur
+    match annonce {
+        Some(processeur) if processeur == ordinateur.processeur => Some(0),
+        Some("universel") => Some(1),
+        None if mac => Some(2),
+        None if ordinateur.processeur == "x86_64" => Some(0),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -77,7 +103,9 @@ mod tests {
     const LINUX_ARM: Ordinateur = Ordinateur { processeur: "aarch64", ..LINUX };
     const WINDOWS: Ordinateur = Ordinateur { systeme: Systeme::Windows, processeur: "x86_64" };
     const WINDOWS_ARM: Ordinateur = Ordinateur { processeur: "aarch64", ..WINDOWS };
-    const MAC: Ordinateur = Ordinateur { systeme: Systeme::Autre, processeur: "aarch64" };
+    const MAC: Ordinateur = Ordinateur { systeme: Systeme::Mac, processeur: "aarch64" };
+    const MAC_INTEL: Ordinateur = Ordinateur { processeur: "x86_64", ..MAC };
+    const AUTRE: Ordinateur = Ordinateur { systeme: Systeme::Autre, processeur: "x86_64" };
 
     fn choix(ordinateur: Ordinateur, noms: &[&str]) -> Option<(Format, String)> {
         let fichiers: Vec<_> = noms.iter().map(|nom| Fichier { id: 1, name: (*nom).into(), size: 1, digest: None }).collect();
@@ -102,7 +130,8 @@ mod tests {
     fn un_fichier_par_systeme() {
         assert_eq!(choix(LINUX, XENSECURE), Some((Format::AppImage, "xensecure-1.4.0-linux-x86_64.AppImage".into())));
         assert_eq!(choix(WINDOWS, XENSECURE), Some((Format::Nsis, "XenSecure_1.4.0_x64-setup.exe".into())));
-        for autre in [LINUX_ARM, WINDOWS_ARM, MAC] {
+        // « serveur-macos-arm64.tar.gz » n'est pas une application : ni `.dmg`, ni `.app.tar.gz`.
+        for autre in [LINUX_ARM, WINDOWS_ARM, MAC, MAC_INTEL, AUTRE] {
             assert_eq!(choix(autre, XENSECURE), None);
         }
     }
@@ -127,6 +156,43 @@ mod tests {
             None
         );
         assert_eq!(choix(LINUX, &[]), None);
+    }
+
+    /// Les noms que donnent Tauri (launcher compris), electron-builder et les projets qui nomment à la main.
+    #[test]
+    fn mac() {
+        let launcher = &["Xenaris-Launcher_0.2.0_universal.dmg", "Xenaris-Launcher_0.2.0_x64-setup.exe", "Xenaris-Launcher_0.2.0_amd64.AppImage"];
+        for ordinateur in [MAC, MAC_INTEL] {
+            assert_eq!(choix(ordinateur, launcher), Some((Format::Dmg, "Xenaris-Launcher_0.2.0_universal.dmg".into())));
+        }
+        assert_eq!(choix(LINUX, launcher).unwrap().0, Format::AppImage);
+        assert_eq!(choix(WINDOWS, launcher).unwrap().0, Format::Nsis);
+        assert_eq!(choix(AUTRE, launcher), None);
+
+        // Le processeur écrit passe avant l'universel, qui passe avant celui qui ne dit rien.
+        let trois = &["App-1.0.dmg", "App-1.0-universal.dmg", "App-1.0-arm64.dmg", "App_1.0_x64.dmg"];
+        assert_eq!(choix(MAC, trois).unwrap().1, "App-1.0-arm64.dmg");
+        assert_eq!(choix(MAC_INTEL, trois).unwrap().1, "App_1.0_x64.dmg");
+        assert_eq!(choix(MAC, &trois[..2]).unwrap().1, "App-1.0-universal.dmg");
+        assert_eq!(choix(MAC_INTEL, &["App-1.0.dmg", "App-1.0-arm64.dmg"]).unwrap().1, "App-1.0.dmg");
+        assert_eq!(choix(MAC, &["App-1.0.dmg"]).unwrap().1, "App-1.0.dmg");
+        assert_eq!(choix(MAC, &["App-mac-intel.dmg", "App-apple-silicon.dmg"]).unwrap().1, "App-apple-silicon.dmg");
+        assert_eq!(choix(MAC_INTEL, &["App-mac-intel.dmg", "App-apple-silicon.dmg"]).unwrap().1, "App-mac-intel.dmg");
+        // Pour l'autre processeur seulement : rien, plutôt qu'une application qui ne s'ouvrirait pas.
+        assert_eq!(choix(MAC, &["App_1.0_x64.dmg", "App-x86_64.app.tar.gz", "App-darwin-x64.zip"]), None);
+        assert_eq!(choix(MAC_INTEL, &["App_1.0_aarch64.dmg", "App-macos-arm64.zip"]), None);
+
+        // L'image disque d'abord, puis les archives ; une archive `.zip` doit dire qu'elle est pour Mac.
+        assert_eq!(choix(MAC, &["App.app.tar.gz", "App_1.0_aarch64.dmg"]).unwrap().0, Format::Dmg);
+        assert_eq!(choix(MAC, &["App.app.tar.gz", "App.app.tar.gz.sig", "App_1.0_x64.dmg"]), Some((Format::AppTar, "App.app.tar.gz".into())));
+        for nom in ["App-darwin-arm64.zip", "App_macos_universal.zip", "App-1.0-mac.zip", "App-osx.zip"] {
+            assert_eq!(choix(MAC, &[nom]), Some((Format::ZipMac, nom.into())), "{nom}");
+        }
+        assert_eq!(choix(MAC, &["App.zip", "App-win32-x64.zip", "App-linux.zip", "App.dmg.sha256", "App.tar.gz", "App.pkg", "App.AppImage"]), None);
+        // Et rien de tout cela ailleurs.
+        for ailleurs in [LINUX, WINDOWS] {
+            assert_eq!(choix(ailleurs, &["App.dmg", "App.app.tar.gz", "App-macos-x64.zip"]), None);
+        }
     }
 
     /// Les noms que publie FastStage (paquets/publier.sh et windows.yml).

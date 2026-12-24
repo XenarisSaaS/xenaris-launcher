@@ -16,7 +16,9 @@ const ids = ({ apps }: Catalogue) => apps.map(({ id }) => id);
 test('les systèmes d’une version, comme fichiers.rs', () => {
   assert.deepEqual(systems(['FastStage-1.0.42-x86_64.AppImage', 'FastStage-1.0.42.exe', 'FastStage-1.0.42.msi']), ['Windows', 'Linux']);
   assert.deepEqual(systems(['XenClothes-android.apk', 'XenClothes-windows-x64.zip']), ['Windows', 'Android']);
-  assert.deepEqual(systems(['source.zip', 'darwin.zip', 'App.exe', 'App.dmg', 'App.AppImage.sig']), []);
+  assert.deepEqual(systems(['Xenaris-Launcher_0.2.0_universal.dmg', 'Xenaris-Launcher_0.2.0_x64-setup.exe']), ['Windows', 'macOS']);
+  for (const file of ['App.dmg', 'App.app.tar.gz', 'App-darwin-arm64.zip', 'App_macos_universal.zip', 'darwin.zip']) assert.deepEqual(systems([file]), ['macOS'], file);
+  assert.deepEqual(systems(['source.zip', 'App.exe', 'App.dmg.sha256', 'App.app.tar.gz.sig', 'serveur-macos-arm64.tar.gz', 'App.AppImage.sig']), []);
 });
 
 test('ajouter, sans doublon, avec l’identifiant d’un ajout personnel', () => {

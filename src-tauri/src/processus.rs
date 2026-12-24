@@ -4,7 +4,7 @@ use crate::systeme::hors_appimage;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -17,11 +17,20 @@ const PAUSE: Duration = Duration::from_millis(100);
 pub struct Processus {
     pid: u32,
     marque: String,
+    /// macOS : le dossier `.app` ouvert par `open`, que l'on suit à sa place. Ses programmes sont lancés par le système, pas par
+    /// nous : pour les arrêter, on les retrouve par leur chemin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paquet: Option<PathBuf>,
 }
 
 impl Processus {
     pub fn de(pid: u32) -> Option<Self> {
-        marque(pid).map(|marque| Self { pid, marque })
+        marque(pid).map(|marque| Self { pid, marque, paquet: None })
+    }
+
+    /// Le processus que `lancer` a rendu pour ce programme.
+    pub fn ouvert(self, programme: &Path) -> Self {
+        Self { paquet: paquet(programme).filter(|_| cfg!(target_os = "macos")).map(Path::to_owned), ..self }
     }
 
     pub fn vivant(&self) -> bool {
@@ -49,8 +58,14 @@ impl Processus {
     }
 }
 
+/// Le dossier `.app` d'un programme rangé comme le veut macOS : `Nom.app/Contents/MacOS/programme`.
+pub fn paquet(programme: &Path) -> Option<&Path> {
+    let paquet = programme.ancestors().nth(3)?;
+    (programme.parent()?.ends_with("Contents/MacOS") && paquet.extension().is_some_and(|e| e == "app")).then_some(paquet)
+}
+
 /// `/proc/<pid>/stat` : état, parent et heure de départ. Le nom, entre parenthèses, peut contenir n'importe quoi : on lit après lui.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn stat(pid: u32) -> Option<(u32, String)> {
     let ligne = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let champs: Vec<_> = ligne[ligne.rfind(')')? + 1..].split_whitespace().collect();
@@ -58,20 +73,83 @@ fn stat(pid: u32) -> Option<(u32, String)> {
     (!matches!(*champs.first()?, "Z" | "X")).then_some((champs.get(1)?.parse().ok()?, (*champs.get(19)?).to_owned()))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn marque(pid: u32) -> Option<String> {
     stat(pid).map(|(_, depart)| depart)
 }
 
 /// Lui, ses enfants, leurs enfants…
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn arbre(racine: &Processus) -> Vec<Processus> {
     let numeros = fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok());
-    let tous: Vec<_> = numeros.filter_map(|pid| stat(pid).map(|(parent, marque)| (parent, Processus { pid, marque }))).collect();
+    let tous: Vec<_> = numeros.filter_map(|pid| stat(pid).map(|(parent, marque)| (parent, Processus { pid, marque, paquet: None }))).collect();
     let mut arbre = vec![racine.clone()];
     let mut i = 0;
     while let Some(parent) = arbre.get(i).map(|p| p.pid) {
         arbre.extend(tous.iter().filter(|(p, _)| *p == parent).map(|(_, enfant)| enfant.clone()));
+        i += 1;
+    }
+    arbre
+}
+
+/// macOS n'a pas de `/proc` : `ps` dit la même chose. Sans traduction, pour que l'heure de départ s'écrive toujours pareil.
+#[cfg(target_os = "macos")]
+fn ps(lesquels: &[&str]) -> String {
+    let sortie = Command::new("/bin/ps").args(lesquels).args(["-o", "pid=,ppid=,stat=,lstart=,comm="]).env("LC_ALL", "C").output();
+    sortie.map(|sortie| String::from_utf8_lossy(&sortie.stdout).into_owned()).unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn marque(pid: u32) -> Option<String> {
+    ps(&["-p", &pid.to_string()]).lines().find_map(ligne_de_ps).map(|ligne| ligne.marque)
+}
+
+#[cfg(target_os = "macos")]
+fn arbre(racine: &Processus) -> Vec<Processus> {
+    // Le chemin que montre `ps` est le vrai : sans les liens de `/var` ou `/tmp`.
+    let dossiers: Vec<_> = racine.paquet.iter().flat_map(|paquet| [paquet.canonicalize().ok(), Some(paquet.clone())]).flatten().collect();
+    descendance(racine, &ps(&["-ax"]).lines().filter_map(ligne_de_ps).collect::<Vec<_>>(), &dossiers)
+}
+
+/// Un processus vu par `ps`.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, PartialEq)]
+struct Ligne {
+    pid: u32,
+    parent: u32,
+    /// L'heure de départ, à la seconde.
+    marque: String,
+    /// Le chemin entier du programme.
+    programme: String,
+}
+
+/// « 412 1 S Thu Dec 24 22:37:00 2026 /Applications/Mon App.app/Contents/MacOS/Mon App » : numéro, parent, état, heure de départ en
+/// cinq mots, puis le programme, qui peut contenir des espaces. Un processus fini que son parent n'a pas encore constaté (Z) ne compte pas.
+#[cfg(any(target_os = "macos", test))]
+fn ligne_de_ps(ligne: &str) -> Option<Ligne> {
+    let mut reste = ligne.trim();
+    let mut champs = Vec::new();
+    for _ in 0..8 {
+        let (champ, suite) = reste.split_once(char::is_whitespace)?;
+        champs.push(champ);
+        reste = suite.trim_start();
+    }
+    let vivant = !champs[2].starts_with('Z') && !reste.is_empty();
+    vivant.then_some(Ligne { pid: champs[0].parse().ok()?, parent: champs[1].parse().ok()?, marque: champs[3..].join(" "), programme: reste.to_owned() })
+}
+
+/// La racine et ses descendants ; et, pour une application ouverte par `open`, tout ce qui tourne depuis son dossier `.app`, avec ses
+/// descendants.
+#[cfg(any(target_os = "macos", test))]
+fn descendance(racine: &Processus, tous: &[Ligne], dossiers: &[PathBuf]) -> Vec<Processus> {
+    let processus = |ligne: &Ligne| Processus { pid: ligne.pid, marque: ligne.marque.clone(), paquet: None };
+    let du_paquet = |ligne: &&Ligne| ligne.pid != racine.pid && dossiers.iter().any(|dossier| Path::new(&ligne.programme).starts_with(dossier));
+    let mut arbre = vec![racine.clone()];
+    arbre.extend(tous.iter().filter(du_paquet).map(processus));
+    let mut i = 0;
+    while let Some(parent) = arbre.get(i).map(|p| p.pid) {
+        let enfants: Vec<_> = tous.iter().filter(|ligne| ligne.parent == parent && arbre.iter().all(|p| p.pid != ligne.pid)).map(processus).collect();
+        arbre.extend(enfants);
         i += 1;
     }
     arbre
@@ -137,7 +215,16 @@ pub fn lancer(programme: &Path, journal: &Path) -> io::Result<Child> {
     }
     drop(File::create(journal)?); // repart de zéro
     let erreurs = File::options().append(true).open(journal)?;
-    let mut commande = Command::new(programme);
+    let mut commande = match paquet(programme).filter(|_| cfg!(target_os = "macos")) {
+        // macOS ouvre lui-même une application : elle demande ses permissions (micro, dossiers…) en son nom, pas au nom du launcher.
+        // « -W » : `open` reste là tant qu'elle est ouverte ; c'est lui qu'on suit. Son environnement ne passe pas : d'où « --env ».
+        Some(paquet) => {
+            let mut ouvrir = Command::new("/usr/bin/open");
+            ouvrir.arg("-W").arg("--stderr").arg(journal).args(["--env", "XENARIS_LAUNCHER=1"]).arg(paquet);
+            ouvrir
+        }
+        None => Command::new(programme),
+    };
     commande.current_dir(programme.parent().unwrap_or(Path::new("."))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(erreurs);
     // Son propre groupe : un Ctrl+C dans le terminal du launcher ne le ferme pas.
     #[cfg(unix)]
@@ -219,6 +306,91 @@ mod tests {
         assert!(fin_du_journal(&journal).ends_with("xfin"));
         alleger(&journal);
         assert_eq!(fs::metadata(&journal).unwrap().len(), 0);
+    }
+}
+
+/// Ce qui ne demande pas de Mac : lire `ps`, et retrouver les programmes d'un dossier `.app`.
+#[cfg(test)]
+mod tests_mac {
+    use super::*;
+
+    const PS: &str = "    1     0 Ss   Mon Dec 21 08:00:01 2026 /sbin/launchd
+  400     1 S    Thu Dec 24 22:36:59 2026 /usr/bin/open
+  412     1 S    Thu Dec 24 22:37:00 2026 /Users/moi/apps/essai/v1/Mon App.app/Contents/MacOS/Mon App
+  413   412 S    Thu Dec 24 22:37:01 2026 /Users/moi/apps/essai/v1/Mon App.app/Contents/Frameworks/Aide.app/Contents/MacOS/Aide
+  414   413 S    Thu Dec 24 22:37:02 2026 /bin/sleep
+  415   412 Z    Thu Dec 24 22:37:02 2026 (Mon App)
+  500     1 S    Fri Dec  4 09:00:00 2026 /Users/moi/apps/essai/v1/Mon App.app.autre/Contents/MacOS/Autre
+  501     1 S    Fri Dec  4 09:00:00 2026 /Applications/Mon App.app/Contents/MacOS/Mon App
+pas une ligne
+";
+
+    #[test]
+    fn lit_ps() {
+        let lignes: Vec<_> = PS.lines().filter_map(ligne_de_ps).collect();
+        assert_eq!(lignes.iter().map(|l| l.pid).collect::<Vec<_>>(), [1, 400, 412, 413, 414, 500, 501], "ni le processus fini, ni la ligne abîmée");
+        let app = Ligne {
+            pid: 412,
+            parent: 1,
+            marque: "Thu Dec 24 22:37:00 2026".into(),
+            programme: "/Users/moi/apps/essai/v1/Mon App.app/Contents/MacOS/Mon App".into(),
+        };
+        assert_eq!(lignes[2], app);
+        assert_eq!(lignes[5].marque, "Fri Dec 4 09:00:00 2026", "un jour à un chiffre s'écrit avec deux espaces");
+    }
+
+    #[test]
+    fn retrouve_l_application_ouverte_par_open() {
+        let tous: Vec<_> = PS.lines().filter_map(ligne_de_ps).collect();
+        let numeros = |racine: &Processus, dossiers: &[PathBuf]| descendance(racine, &tous, dossiers).iter().map(|p| p.pid).collect::<Vec<_>>();
+        let open = Processus { pid: 400, marque: "Thu Dec 24 22:36:59 2026".into(), paquet: None };
+        // `open` n'a pas d'enfant : l'application est celle du système. Seul son dossier la désigne, et pas un dossier au nom voisin.
+        assert_eq!(numeros(&open, &[]), [400]);
+        assert_eq!(numeros(&open, &["/Users/moi/apps/essai/v1/Mon App.app".into()]), [400, 412, 413, 414]);
+        assert_eq!(numeros(&Processus { pid: 412, ..open.clone() }, &[]), [412, 413, 414]);
+    }
+
+    #[test]
+    fn dossier_d_une_application() {
+        let paquet = |chemin: &str| paquet(Path::new(chemin)).map(|p| p.to_str().unwrap().to_owned());
+        assert_eq!(paquet("/a/v1/Mon App.app/Contents/MacOS/Mon App").as_deref(), Some("/a/v1/Mon App.app"));
+        assert_eq!(paquet("Mon App.app/Contents/MacOS/Mon App").as_deref(), Some("Mon App.app"));
+        for autre in ["/a/v1/App.AppImage", "/a/v1/App.app/Contents/Resources/outil", "/a/v1/App/Contents/MacOS/App", "App.app", ""] {
+            assert_eq!(paquet(autre), None, "{autre}");
+        }
+        // Ailleurs que sous macOS, un tel chemin reste un programme ordinaire.
+        let ouvert = Processus { pid: 1, marque: String::new(), paquet: None }.ouvert(Path::new("/a/Mon App.app/Contents/MacOS/Mon App"));
+        assert_eq!(ouvert.paquet.is_some(), cfg!(target_os = "macos"));
+    }
+}
+
+/// Avec de vrais programmes : la CI macOS le passe.
+#[cfg(all(test, target_os = "macos"))]
+mod tests_sur_mac {
+    use super::*;
+
+    #[test]
+    fn arrete_tout_l_arbre() {
+        let mut enfant = Command::new("/bin/sh").args(["-c", "/bin/sleep 60 & wait"]).spawn().unwrap();
+        let racine = Processus::de(enfant.id()).unwrap();
+        let debut = Instant::now();
+        while arbre(&racine).len() < 2 && debut.elapsed() < Duration::from_secs(20) {
+            sleep(PAUSE);
+        }
+        let tous = arbre(&racine);
+        assert!(tous.len() == 2 && tous.iter().all(Processus::vivant), "{tous:?}");
+        racine.arreter(Duration::from_millis(500));
+        assert!(tous.iter().all(|p| !p.vivant()), "{tous:?}");
+        enfant.wait().unwrap();
+        racine.arreter(Duration::from_secs(60)); // déjà arrêté : ne fait rien, et n'attend pas
+    }
+
+    #[test]
+    fn numero_reutilise_reconnu() {
+        let moi = Processus::de(std::process::id()).unwrap();
+        assert!(moi.vivant());
+        assert!(!Processus { marque: "1".into(), ..moi }.vivant());
+        assert_eq!(Processus::de(u32::MAX), None);
     }
 }
 

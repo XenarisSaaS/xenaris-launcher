@@ -1,0 +1,85 @@
+# Publier une version sans poser d'étiquette à la main : Actions → « Nouvelle version » → Run workflow, sur main, en disant ce qui change.
+#   1. le numéro suivant est calculé depuis la dernière étiquette, écrit dans les fichiers de version, puis poussé avec son étiquette ;
+#   2. les paquets sont fabriqués, essayés et publiés par application.yml, appelé d'ici : une étiquette poussée par un workflow ne
+#      déclenche aucun autre workflow, c'est la règle de GitHub pour son jeton.
+# La publication passe toujours par l'environnement « publication » : c'est là qu'on peut demander une validation.
+#
+# Si la fabrication échoue : corrige, puis « Re-run failed jobs » si le code n'est pas en cause ; sinon lance une nouvelle version
+# (le numéro raté reste une étiquette sans version, que personne ne voit ni n'installe).
+name: Nouvelle version
+
+on:
+  workflow_dispatch:
+    inputs:
+      niveau:
+        description: 'Ce qui change : patch (corrections), minor (nouveautés), major (rupture)'
+        required: true
+        type: choice
+        default: patch
+        options: [patch, minor, major]
+
+permissions: {}
+
+# Une à la fois : deux versions lancées ensemble prendraient le même numéro.
+concurrency:
+  group: version
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  numero:
+    name: Numéro et étiquette
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # pousser le commit de version et son étiquette
+    outputs:
+      version: ${{ steps.numero.outputs.version }}
+    steps:
+      - name: Seulement depuis la branche principale
+        env:
+          PRINCIPALE: ${{ github.event.repository.default_branch }}
+        run: |
+          [ "$GITHUB_REF" = "refs/heads/$PRINCIPALE" ] || { echo "::error::Une version se publie depuis $PRINCIPALE, pas depuis $GITHUB_REF_NAME."; exit 1; }
+      # Le jeton reste dans le dépôt cloné : il sert à pousser, à l'étape suivante. Ce travail n'exécute rien d'autre que
+      # outils/version.sh (et npm version, sans script) et n'envoie aucun fichier ailleurs : d'où l'exception pour zizmor.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true # zizmor: ignore[artipacked]
+      - name: Numéro, commit, étiquette
+        id: numero
+        env:
+          NIVEAU: ${{ inputs.niveau }}
+        run: |
+          version=$(bash outils/version.sh "$NIVEAU")
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --quiet --all --allow-empty --message "Version ${version#v}" # vide si les fichiers portaient déjà ce numéro
+          git tag "$version"
+          # Les deux ou rien : si main a bougé entre-temps ou refuse l'envoi, aucune étiquette ne reste en ligne.
+          git push --atomic origin "HEAD:$GITHUB_REF_NAME" "refs/tags/$version"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "### Version ${version#v}" >>"$GITHUB_STEP_SUMMARY"
+
+  application:
+    name: Application
+    needs: numero
+    permissions:
+      contents: write # la version GitHub, créée par le dernier travail d'application.yml ; les autres n'ont que la lecture
+    # « ./ » plutôt que « $/ » : pour un workflow appelé, GitHub lit les deux dans le commit de l'appelant, sans dossier cloné qui
+    # puisse le remplacer ; et actionlint, qui vérifie ici les entrées et les secrets passés, ne connaît pas encore « $/ ».
+    uses: ./.github/workflows/application.yml # zizmor: ignore[self-repository]
+    with:
+      version: ${{ needs.numero.outputs.version }}
+    # Un par un, plutôt que tous les secrets du dépôt.
+    secrets:
+      ANDROID_CLE_BASE64: ${{ secrets.ANDROID_CLE_BASE64 }}
+      ANDROID_CLE_MOT_DE_PASSE: ${{ secrets.ANDROID_CLE_MOT_DE_PASSE }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}

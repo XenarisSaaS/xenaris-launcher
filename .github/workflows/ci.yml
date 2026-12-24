@@ -1,5 +1,5 @@
-# À chaque push sur main et à chaque pull request : tout est vérifié, sous Linux et sous Windows.
-# Les actions sont épinglées par SHA de commit : un tag déplacé ne peut pas injecter de code.
+# À chaque push sur main et à chaque pull request : tout est vérifié, sous Linux, sous Windows et sous macOS.
+# Les actions sont épinglées par SHA de commit : un tag déplacé ne peut pas injecter de code. Dependabot propose les suivantes.
 name: CI
 
 on:
@@ -11,6 +11,7 @@ on:
 permissions:
   contents: read
 
+# Un nouveau commit sur une pull request arrête la vérification du précédent. Sur main, chaque commit garde la sienne.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -18,6 +19,10 @@ concurrency:
 defaults:
   run:
     shell: bash
+
+env:
+  CARGO_INCREMENTAL: 0 # rien à reprendre d'une fois sur l'autre, et un cache plus petit
+  CARGO_TERM_COLOR: always
 
 jobs:
   verifier:
@@ -32,6 +37,8 @@ jobs:
             machine: ubuntu-24.04
           - systeme: Windows
             machine: windows-2025
+          - systeme: macOS
+            machine: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,7 +46,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      # Les dépendances Rust déjà compilées. La clé est exacte (compilateur et Cargo.lock) : jamais un mélange de deux états. Une pull
+      # request lit le cache de main mais n'écrit que dans le sien ; rien de ce qui est publié (application.yml) ne lit de cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            src-tauri/target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/rust-toolchain.toml', 'src-tauri/Cargo.lock') }}
       - name: Bibliothèques de la fenêtre
         if: runner.os == 'Linux'
         run: |
@@ -47,7 +64,41 @@ jobs:
           sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
       - run: npm ci --prefix ui
       # La même commande que sur ton PC : types, lint, tests et construction de l'interface, puis mise en forme, clippy et tests de la coquille.
+      # Sous macOS, ces tests montent de vraies images disque et ouvrent une vraie application (src-tauri/src/mac.rs).
       - run: npm run verifier
-      # Les essais de la coquille Android, puis un APK signé avec une clé d'essai.
-      - if: runner.os == 'Linux'
-        run: npm run verifier:android
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --prefix ui
+      # Les essais de la coquille Java, puis un APK signé avec une clé d'essai. Le SDK Android et Java sont déjà sur la machine.
+      - run: npm run verifier:android
+
+  workflows:
+    name: Workflows et scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint, shellcheck et zizmor, aux versions et aux empreintes de outils/requirements.txt.
+      - name: Outils
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" install --quiet --require-hashes --no-deps -r outils/requirements.txt
+          echo "$RUNNER_TEMP/lint/bin" >>"$GITHUB_PATH"
+      - name: Relecture
+        env:
+          GH_TOKEN: ${{ github.token }} # zizmor demande à GitHub si les actions épinglées existent et sont sans faille connue
+        run: bash outils/verifier-workflows.sh

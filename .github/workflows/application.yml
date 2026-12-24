@@ -1,29 +1,58 @@
-# Les paquets du launcher.
-#  - sur un tag vX.Y.Z : fabriqués, installés et ouverts pour de vrai, puis publiés dans une version GitHub ;
-#  - à la main : les mêmes, gardés trois jours, sans rien publier.
+# Les paquets du launcher : Windows, Linux, macOS et Android.
+#  - appelé par « Nouvelle version » (version.yml), ou sur une étiquette vX.Y.Z poussée à la main : fabriqués, installés et ouverts
+#    pour de vrai, puis publiés d'un coup dans une version GitHub ;
+#  - lancé à la main : les mêmes, sous le numéro d'essai 999.0.0, gardés trois jours, sans rien publier.
 #
-# L'APK Android en fait partie dès que sa clé est dans les secrets du dépôt (android/cle.sh). Sans elle, les autres paquets sortent quand même.
+# L'APK Android en fait partie dès que sa clé est dans les secrets du dépôt (android/cle.sh). Sans elle, les autres paquets sortent quand
+# même, avec un avis. Le paquet macOS est signé ad hoc tant que le dépôt n'a pas les secrets d'un compte Apple Developer (README).
 #
 # Le launcher retient le dépôt qui l'a fabriqué (LAUNCHER_DEPOT) : c'est là qu'il cherche ses propres mises à jour.
+# Aucun cache ici : ce qui est publié ne dépend que du dépôt et de ses verrous (package-lock.json, Cargo.lock).
 name: Application
 
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: L'étiquette à publier, déjà posée (v1.4.0)
+        required: true
+        type: string
+    secrets:
+      ANDROID_CLE_BASE64:
+        required: false
+      ANDROID_CLE_MOT_DE_PASSE:
+        required: false
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
 
 permissions: {}
 
 concurrency:
-  group: application-${{ github.ref }}
+  group: application-${{ inputs.version || github.ref }}
 
 defaults:
   run:
     shell: bash
 
 env:
-  # Sur un tag : v1.4.0. Ailleurs : un numéro d'essai, que rien ne publie.
-  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+  # Appelé : l'étiquette donnée. Sur une étiquette : elle. Sinon un numéro d'essai, au-dessus de tous les vrais : ouvert pour être
+  # essayé, un launcher d'essai ne doit pas se remplacer lui-même par la dernière version publiée.
+  VERSION: ${{ inputs.version || (github.ref_type == 'tag' && github.ref_name) || 'v999.0.0' }}
+  # Ce qui est fabriqué : l'étiquette donnée, sinon le commit qui a déclenché ce workflow.
+  SOURCE: ${{ inputs.version && format('refs/tags/{0}', inputs.version) || github.sha }}
   LAUNCHER_DEPOT: ${{ github.repository }}
 
 jobs:
@@ -41,9 +70,12 @@ jobs:
             machine: ubuntu-24.04
           - systeme: Windows
             machine: windows-2025
+          - systeme: macOS
+            machine: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.SOURCE }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -54,18 +86,69 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf xvfb
+          sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf xvfb rpm
+      - name: Interface
+        run: npm run interface
       - name: Paquets
+        if: runner.os != 'macOS'
+        run: npx tauri build --config "{\"version\":\"${VERSION#v}\"}" -- --locked
+      # Un seul paquet pour Intel et Apple Silicon. Les secrets d'Apple sont facultatifs, et ne sont donnés qu'à cette étape :
+      #  - sans eux : signature ad hoc (tauri.conf.json), celle qu'il faut pour démarrer sur Apple Silicon ;
+      #  - avec le certificat : signature « Developer ID » ; avec le compte en plus : notarisation par Apple.
+      - name: Paquet (macOS)
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICAT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICAT_MOT_DE_PASSE: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITE: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          COMPTE: ${{ secrets.APPLE_ID }}
+          COMPTE_MOT_DE_PASSE: ${{ secrets.APPLE_PASSWORD }}
+          EQUIPE: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          npm run interface
-          npx tauri build --config "{\"version\":\"${VERSION#v}\"}" -- --locked
-      - name: Installé pour de vrai, il s'ouvre (Linux)
+          (cd src-tauri && rustup target add aarch64-apple-darwin x86_64-apple-darwin)
+          # Les noms que lit Tauri. Une variable vide n'est pas une variable absente : elles ne sont posées que si le secret existe.
+          if [ -n "$CERTIFICAT" ] && [ -n "$CERTIFICAT_MOT_DE_PASSE" ] && [ -n "$IDENTITE" ]; then
+            export APPLE_CERTIFICATE=$CERTIFICAT APPLE_CERTIFICATE_PASSWORD=$CERTIFICAT_MOT_DE_PASSE APPLE_SIGNING_IDENTITY=$IDENTITE
+            if [ -n "$COMPTE" ] && [ -n "$COMPTE_MOT_DE_PASSE" ] && [ -n "$EQUIPE" ]; then
+              export APPLE_ID=$COMPTE APPLE_PASSWORD=$COMPTE_MOT_DE_PASSE APPLE_TEAM_ID=$EQUIPE
+            else
+              echo "::notice title=macOS sans notarisation::Signé avec le certificat du dépôt, mais pas notarisé : il manque APPLE_ID, APPLE_PASSWORD ou APPLE_TEAM_ID."
+            fi
+          else
+            echo "::notice title=macOS sans signature d'Apple::Signature ad hoc : à la première ouverture, macOS demandera de confirmer (README). Pour une vraie signature : les secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD et APPLE_SIGNING_IDENTITY."
+          fi
+          npx tauri build --target universal-apple-darwin --config "{\"version\":\"${VERSION#v}\"}" -- --locked
+      - name: Installés pour de vrai, ils s'ouvrent (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -yq ./src-tauri/target/release/bundle/deb/*.deb
-          timeout 20 xvfb-run -a xenaris-launcher || [ $? -eq 124 ]
+          deb=(src-tauri/target/release/bundle/deb/*.deb)
+          rpm=("$PWD"/src-tauri/target/release/bundle/rpm/*.rpm)
+          appimage=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          # Ouvert vingt secondes, puis arrêté par nous (124) : toute autre fin veut dire qu'il s'est fermé seul.
+          reste_ouvert() {
+            local fin=0
+            timeout 20 xvfb-run -a "$@" || fin=$?
+            pkill -f xenaris-launcher || true # le nom entier : Linux ne garde que quinze lettres du nom court
+            [ "$fin" -eq 124 ] || { echo "::error::$* s'est arrêté avant vingt secondes (code $fin)."; return 1; }
+          }
+
+          sudo apt-get install -yq "./${deb[0]}"
+          reste_ouvert xenaris-launcher
           # Debian 12 et Ubuntu 22.04 n'ont pas plus récent que glibc 2.35 : le launcher n'y démarrerait pas.
           if objdump -T /usr/bin/xenaris-launcher | grep -E 'GLIBC_2\.(3[6-9]|[4-9][0-9])'; then exit 1; fi
+
+          # L'AppImage, sur une copie : le launcher se met à jour en remplaçant son propre fichier. La machine n'a pas FUSE.
+          cp "${appimage[0]}" "$RUNNER_TEMP/essai.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 reste_ouvert "$RUNNER_TEMP/essai.AppImage"
+
+          # Le .rpm : installé pour de vrai sur une Fedora, avec tout ce qu'il demande. Il n'y est pas ouvert (ni écran ni bureau dans
+          # le conteneur) : son programme est, à l'octet près, celui du .deb qui vient de l'être.
+          docker run --rm -v "$(dirname "${rpm[0]}"):/rpm:ro" fedora:latest bash -euc '
+            dnf install -y -q /rpm/*.rpm
+            if ldd /usr/bin/xenaris-launcher | grep "not found"; then exit 1; fi'
+          mkdir "$RUNNER_TEMP/rpm"
+          (cd "$RUNNER_TEMP/rpm" && rpm2cpio "${rpm[0]}" | cpio -idm --quiet)
+          cmp "$RUNNER_TEMP/rpm/usr/bin/xenaris-launcher" /usr/bin/xenaris-launcher
       - name: Installé pour de vrai, il s'ouvre (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -74,6 +157,11 @@ jobs:
           "$LOCALAPPDATA/Xenaris Launcher/xenaris-launcher.exe" &
           sleep 20
           kill %1 # échoue si le launcher s'est déjà arrêté
+      - name: Installé pour de vrai, il s'ouvre (macOS, Apple Silicon)
+        if: runner.os == 'macOS'
+        run: |
+          image=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          bash outils/essai-mac.sh "${image[0]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launcher-${{ matrix.systeme }}
@@ -82,9 +170,33 @@ jobs:
             src-tauri/target/release/bundle/*/*.rpm
             src-tauri/target/release/bundle/*/*.AppImage
             src-tauri/target/release/bundle/*/*-setup.exe
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 3
           compression-level: 0
+
+  # Le même paquet macOS, sur un Mac Intel : l'autre moitié du programme universel.
+  mac-intel:
+    name: Essai macOS Intel
+    needs: paquets
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+          sparse-checkout: outils
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: launcher-macOS
+          path: recu
+      - name: Installé pour de vrai, il s'ouvre (macOS, Intel)
+        run: |
+          image=$(find recu -name '*.dmg')
+          bash outils/essai-mac.sh "$image"
 
   android:
     name: Paquet Android
@@ -108,6 +220,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.cle.outputs.presente
         with:
+          ref: ${{ env.SOURCE }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.cle.outputs.presente
@@ -116,7 +229,8 @@ jobs:
           package-manager-cache: false
       - run: npm ci --prefix ui
         if: steps.cle.outputs.presente
-      # Le SDK Android et Java sont déjà sur la machine.
+      # Le SDK Android et Java sont déjà sur la machine. L'APK est fabriqué, signé et sa signature vérifiée (construire.sh) ; il n'est
+      # pas installé sur un téléphone.
       - name: APK
         if: steps.cle.outputs.presente
         env:
@@ -135,8 +249,9 @@ jobs:
 
   publier:
     name: Version GitHub
-    needs: [paquets, android]
-    if: github.event_name == 'push'
+    needs: [paquets, mac-intel, android]
+    # Jamais pour un essai lancé à la main. Un seul paquet en échec, et rien n'est publié.
+    if: inputs.version || github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: publication
@@ -156,7 +271,24 @@ jobs:
             nom=$(basename "$fichier")
             mv "$fichier" "publier/${nom// /-}"
           done
+          for attendu in '*-setup.exe' '*.AppImage' '*.deb' '*.rpm' '*.dmg'; do
+            # shellcheck disable=SC2086 # le motif doit s'ouvrir
+            [ -n "$(cd publier && ls $attendu 2>/dev/null)" ] || { echo "::error::Il manque le paquet $attendu."; exit 1; }
+          done
+          [ -n "$(cd publier && ls ./*.apk 2>/dev/null)" ] || echo "::warning title=Version sans APK Android::La clé de signature n'est pas dans les secrets : cette version sort sans le launcher Android (android/cle.sh)."
           (cd publier && sha256sum -- * > SHA256SUMS)
+
+          # Un brouillon resté d'un essai coupé est refait ; une version déjà publiée n'est jamais touchée.
+          if brouillon=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null); then
+            [ "$brouillon" = true ] || { echo "::error::La version $VERSION est déjà publiée."; exit 1; }
+            gh release delete "$VERSION" --yes
+          fi
           # En brouillon jusqu'au dernier fichier : personne ne doit voir une version à moitié remplie.
           gh release create "$VERSION" publier/* --draft --verify-tag --generate-notes --title "Xenaris Launcher ${VERSION#v}"
           gh release edit "$VERSION" --draft=false
+          {
+            echo "### Xenaris Launcher ${VERSION#v}"
+            echo '```'
+            cat publier/SHA256SUMS
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

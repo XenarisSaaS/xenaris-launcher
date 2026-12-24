@@ -37,6 +37,17 @@ pub fn appimage() -> Option<PathBuf> {
     std::env::var_os("APPIMAGE").filter(|_| programme.starts_with(racine)).map(PathBuf::from)
 }
 
+/// macOS : le dossier `.app` de ce launcher, s'il peut être remplacé sur place. Ouvert depuis son image disque, ou depuis les
+/// téléchargements sans avoir été déplacé (macOS le lance alors d'une copie où rien ne s'écrit), il ne le peut pas.
+pub fn paquet() -> Option<PathBuf> {
+    // nosemgrep: rust.lang.security.current-exe.current-exe -- dit où écrire, jamais quoi lancer
+    let programme = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let paquet = crate::processus::paquet(&programme).filter(|_| cfg!(target_os = "macos"))?.to_owned();
+    let essai = paquet.with_extension("essai");
+    std::fs::create_dir(&essai).and_then(|()| std::fs::remove_dir(&essai)).ok()?;
+    Some(paquet)
+}
+
 /// Un outil en ligne de commande : sans la fenêtre noire que Windows ouvrirait.
 pub fn sans_console(commande: &mut Command) -> &mut Command {
     #[cfg(windows)]

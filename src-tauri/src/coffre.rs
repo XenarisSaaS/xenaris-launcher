@@ -1,4 +1,5 @@
-//! La connexion à GitHub, dans le coffre du système (Secret Service, Gestionnaire d'identification Windows). Jamais dans un fichier.
+//! La connexion à GitHub, dans le coffre du système (Secret Service, Gestionnaire d'identification Windows, trousseau de macOS).
+//! Jamais dans un fichier.
 
 use crate::contrat::Problem;
 use keyring_core::{CredentialStore, Entry, Error};
@@ -29,7 +30,9 @@ impl Coffre {
             return Ok(zbus_secret_service_keyring_store::Store::new()?);
             #[cfg(windows)]
             return Ok(windows_native_keyring_store::Store::new()?);
-            #[cfg(not(any(target_os = "linux", windows)))]
+            #[cfg(target_os = "macos")]
+            return Ok(apple_native_keyring_store::keychain::Store::new()?);
+            #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
             return Err(Error::NoDefaultStore);
         })
     }

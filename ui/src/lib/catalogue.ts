@@ -40,7 +40,7 @@ export interface Repo {
   release?: { version: string; files: string[] };
 }
 
-export type System = 'Windows' | 'Android' | 'Linux';
+export type System = 'Windows' | 'Android' | 'Linux' | 'macOS';
 
 /** Les systèmes où une version s'installe, d'après ses fichiers. La règle exacte est dans fichiers.rs ; ici, de quoi l'annoncer. */
 export function systems(files: readonly string[]): System[] {
@@ -49,6 +49,7 @@ export function systems(files: readonly string[]): System[] {
   if (has(/-setup\.exe$|\.msi$|(^|[^a-z0-9])(win|windows|win64|win32|winx64|portable)([^a-z0-9].*)?\.zip$/)) found.push('Windows');
   if (has(/\.apk$/)) found.push('Android');
   if (has(/\.appimage$/)) found.push('Linux');
+  if (has(/\.dmg$|\.app\.tar\.gz$|(^|[^a-z0-9])(mac|macos|macosx|osx|darwin)([^a-z0-9].*)?\.zip$/)) found.push('macOS');
   return found;
 }
 

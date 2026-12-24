@@ -1,0 +1,50 @@
+# Les mises à jour des dépendances, proposées une fois par semaine en peu de pull requests : les petites (correctifs, nouveautés)
+# groupées par famille, chaque rupture (version majeure) à part. La CI les vérifie comme n'importe quel changement.
+# Une version n'est proposée que sept jours après sa sortie : le temps qu'une publication piégée soit repérée et retirée.
+version: 2
+updates:
+  # Les actions des workflows, épinglées par SHA : Dependabot met à jour le SHA et le numéro en commentaire.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+
+  # Tauri en ligne de commande (racine) et l'interface (ui/).
+  - package-ecosystem: npm
+    directories: [/, /ui]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  # La coquille Rust. Tauri y va de pair avec @tauri-apps/cli, au-dessus : à fusionner ensemble.
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      cargo:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  # Les outils qui relisent les workflows (outils/requirements.txt).
+  - package-ecosystem: pip
+    directory: /outils
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      relecture:
+        patterns: ['*']

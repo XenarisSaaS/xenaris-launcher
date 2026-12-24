@@ -2,7 +2,6 @@
 
 use super::*;
 use semver::Version;
-use std::io;
 
 /// Posé par la CI (application.yml). Fabriqué à la main, le launcher n'a pas de dépôt : il ne se met pas à jour.
 pub const DEPOT: Option<&str> = option_env!("LAUNCHER_DEPOT");
@@ -19,7 +18,7 @@ impl Moteur {
         if !Version::parse(&numero).is_ok_and(|n| n > *actuelle) || donnees::lire::<String>(&essayee) == numero {
             return Ok(None);
         }
-        let Some((Format::AppImage | Format::Nsis, fichier)) = choisir(self.ordinateur, &version.assets) else { return Ok(None) };
+        let Some((Format::AppImage | Format::Nsis | Format::Dmg, fichier)) = choisir(self.ordinateur, &version.assets) else { return Ok(None) };
         let (_garde, mut annule) = watch::channel(false);
         let recu = place.recevoir(&self.github, depot, fichier, &mut annule, |_| {}).await?;
         if self.occupe() {
@@ -31,7 +30,8 @@ impl Moteur {
 }
 
 /// Met l'AppImage reçue à la place de celle qui tourne, d'un seul coup. Le launcher ouvert garde l'ancienne jusqu'à sa fermeture.
-pub fn remplacer(recu: &Path, appimage: &Path) -> io::Result<()> {
+#[cfg(not(target_os = "macos"))] // sous macOS : `installation::mac::remplacer_launcher`
+pub fn remplacer(recu: &Path, appimage: &Path) -> std::io::Result<()> {
     let appimage = appimage.canonicalize()?; // un lien reste un lien
     let nouvelle = appimage.with_extension("nouveau"); // à côté : un renommage ne change pas de disque
     let copie = fs::copy(recu, &nouvelle).and_then(|_| {

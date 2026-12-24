@@ -18,7 +18,8 @@ avec le même style que XenSecure. Tauri 2 : coquille en Rust (`src-tauri/`), in
 | `docker` | prend `compose.yaml` dans la version, `docker compose -p <id> up -d --pull always` | ouvre l'adresse locale | nouveau `compose.yaml`, `pull`, puis `up -d` ; gardée si les conteneurs vont bien et que l'adresse répond |
 | `web` | rien | ouvre l'adresse dans le navigateur | rien |
 
-Fichiers reconnus (`release`) : Linux `.AppImage` ; Windows `*-setup.exe` NSIS (`/S /D=dossier`), `.msi` (extrait par `msiexec /a`) ou `.zip` portable ; Android `.apk`. Rien d'autre n'est tenté :
+Fichiers reconnus (`release`) : Linux `.AppImage` ; Windows `*-setup.exe` NSIS (`/S /D=dossier`), `.msi` (extrait par `msiexec /a`) ou `.zip` portable ;
+macOS `.dmg`, `.app.tar.gz` ou `.zip` pour Mac ; Android `.apk`. Rien d'autre n'est tenté :
 l'application est alors « pas disponible sur ce système », avec le lien de la page des versions.
 
 ## Quand une nouvelle version ne démarre pas
@@ -31,6 +32,30 @@ ne redémarre, c'est dit tel quel, et rien n'est effacé. Chaque étape est not�
 La même interface, avec un moteur en TypeScript et une coquille Java (`android/`), plutôt que Tauri mobile : ni Gradle, ni Rust à compiler pour chaque
 processeur, et presque rien du moteur d'ordinateur (processus, archives, Docker, retour arrière) n'a de sens sur un téléphone, où Android installe,
 lance et arrête lui-même. Le prix : les règles du catalogue et les phrases de GitHub existent deux fois, avec les mêmes cas d'essai des deux côtés.
+
+## macOS
+Le même moteur, avec les outils du système plutôt que de nouvelles bibliothèques (`src-tauri/src/mac.rs`, derrière `cfg(target_os = "macos")`).
+
+- **Installer** : l'image disque est montée par `hdiutil` sans fenêtre ni icône, en lecture seule, dans le dossier de réception ; le `.app` est copié
+  par `ditto` (liens, droits et signature gardés) dans le dossier de la version, comme partout ailleurs ; l'image est démontée quoi qu'il arrive
+  (échec, annulation), et une image restée montée par un launcher coupé net est démontée avant la suivante. Archives : `tar` et `ditto`.
+- **Quarantaine** : retirée du `.app` posé, et de lui seul. C'est le launcher qui l'a téléchargé, et son empreinte est celle de GitHub : la même
+  confiance que pour un `.AppImage` rendu exécutable.
+- **Ouvrir** : par `open -W`, pas en lançant le programme. L'application demande alors ses permissions (micro, dossiers…) en son nom et non au nom
+  du launcher. `open` reste tant qu'elle est ouverte : c'est lui qui est suivi. Le prix : son code de fin n'est pas celui de l'application.
+- **Savoir si elle tourne, l'arrêter** : macOS n'a pas de `/proc` ; `ps` donne l'heure de départ, les parents et le chemin de chaque programme.
+  L'application n'est pas l'enfant du launcher : elle est retrouvée par son dossier `.app`, puis arrêtée avec ses descendants.
+- **Le launcher lui-même** : un seul `.dmg` universel (Intel et Apple Silicon), signé ad hoc faute de compte Apple Developer. Il se met à jour en
+  échangeant son dossier `.app` contre le nouveau, sur place ; le launcher ouvert garde l'ancien en mémoire jusqu'à sa fermeture. La connexion à
+  GitHub va dans le trousseau (`apple-native-keyring-store`, la seule dépendance ajoutée : sans elle, pas de coffre). Démarrer avec l'ordinateur :
+  un agent de lancement (`~/Library/LaunchAgents`), posé par le même module que sous Windows et Linux.
+
+## Vérifier et publier
+- `ci.yml` : chaque push sur `main` et chaque pull request, sous Linux, Windows et macOS ; Android ; relecture des workflows (actionlint, shellcheck, zizmor).
+- `version.yml` (« Nouvelle version », à la main) : calcule le numéro, pousse le commit et l'étiquette, puis **appelle** `application.yml` : une
+  étiquette poussée par le jeton d'un workflow n'en déclenche aucun autre.
+- `application.yml` : fabrique, installe et ouvre chaque paquet, puis publie d'un coup. Aucun cache, des actions épinglées par SHA, des permissions
+  données travail par travail, les secrets donnés aux seules étapes qui signent.
 
 ## Sécurité (non négociable)
 - Un fichier n'est exécuté qu'après vérification de l'empreinte `digest` (sha256) donnée par l'API GitHub, en HTTPS. Pas d'empreinte : pas d'installation.
@@ -52,7 +77,8 @@ lui-même, qui se met à jour d'ici. Cacher la page Administration n'est qu'un c
 - L'ajout automatique se fait depuis le launcher de l'administrateur : il faudrait sinon laisser un jeton d'écriture sur un serveur.
 
 ## Hors de cette version (à dire, pas à faire)
-Boutique, paiement, chat, macOS, et les iPhone : Apple n'y laisse installer que ce qui vient de l'App Store.
+Boutique, paiement, chat, et les iPhone : Apple n'y laisse installer que ce qui vient de l'App Store. La signature d'Apple et la notarisation du
+launcher pour macOS : il faut un compte Apple Developer ; les secrets sont prévus dans `application.yml`, sautés tant qu'ils manquent.
 
 ## Catalogue de départ
 XenSecure (`release`, dépôt `XenarisSaaS/XenSecure`), FastStage (`release`, dépôt `xXxenarisXx/FastStage`) et XenSecure Serveur (`docker`, dépôt de XenSecure, port 3000).

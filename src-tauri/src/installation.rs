@@ -265,6 +265,10 @@ impl Place {
                 extraire_msi(recu, &cible)?;
                 return programme_en_profondeur(&cible, noms);
             }
+            #[cfg(target_os = "macos")]
+            Format::Dmg | Format::AppTar | Format::ZipMac => return mac::poser(format, recu, &cible, noms, annule),
+            #[cfg(not(target_os = "macos"))]
+            Format::Dmg | Format::AppTar | Format::ZipMac => return Err(io::Error::from(io::ErrorKind::Unsupported).into()),
         }
         programme_principal(&cible, noms)
     }
@@ -393,7 +397,7 @@ fn programme_en_profondeur(dossier: &Path, noms: &[&str]) -> Result<String, Eche
         }
     }
     fichiers.sort_by_key(|chemin| (chemin.matches('/').count(), chemin.clone()));
-    choisir_programme(&fichiers, noms)
+    choisir_programme(&fichiers, ".exe", noms)
 }
 
 /// L'en-tête que NSIS place après son programme, sur une limite de 512 octets.
@@ -443,13 +447,13 @@ fn programme_principal(dossier: &Path, noms: &[&str]) -> Result<String, Echec> {
         entrees = contenu(&dossier.join(seul));
     }
     let fichiers: Vec<_> = entrees.into_iter().filter(|(_, est_dossier)| !est_dossier).map(|(nom, _)| format!("{prefixe}{nom}")).collect();
-    choisir_programme(&fichiers, noms)
+    choisir_programme(&fichiers, ".exe", noms)
 }
 
-/// Le `.exe` à lancer : le premier qui porte le nom de l'application, sinon le seul qui ne soit pas un outil.
-fn choisir_programme(fichiers: &[String], noms: &[&str]) -> Result<String, Echec> {
+/// Le `.exe` à lancer (ou, sous macOS, le dossier `.app`) : le premier qui porte le nom de l'application, sinon le seul qui ne soit pas un outil.
+fn choisir_programme(fichiers: &[String], suffixe: &str, noms: &[&str]) -> Result<String, Echec> {
     let simple = |nom: &str| nom.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-    let base = |chemin: &str| Some(chemin.rsplit('/').next()?.to_lowercase().strip_suffix(".exe")?.to_owned());
+    let base = |chemin: &str| Some(chemin.rsplit('/').next()?.to_lowercase().strip_suffix(suffixe)?.to_owned());
     let programmes: Vec<_> = fichiers.iter().filter_map(|chemin| Some((chemin, simple(&base(chemin)?)))).collect();
     let outil = |nom: &str| ["unins", "setup", "install", "vcredist", "crash", "update"].iter().any(|mot| nom.contains(mot));
     let homonyme = programmes.iter().find(|(_, base)| noms.iter().any(|nom| simple(nom) == *base));
@@ -464,9 +468,27 @@ fn choisir_programme(fichiers: &[String], noms: &[&str]) -> Result<String, Echec
     }
 }
 
+#[cfg(target_os = "macos")]
+#[path = "mac.rs"]
+pub mod mac;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une image disque ou une archive pour Mac : le dossier `.app` au nom de l'application, sinon le seul.
+    #[test]
+    fn application_d_un_mac() {
+        let choix =
+            |dossiers: &[&str]| choisir_programme(&dossiers.iter().map(|d| (*d).to_owned()).collect::<Vec<_>>(), ".app", &["xensecure", "XenSecure"]).ok();
+        assert_eq!(choix(&["XenSecure.app"]).as_deref(), Some("XenSecure.app"));
+        assert_eq!(choix(&["Autre.app", "documentation"]).as_deref(), Some("Autre.app"));
+        assert_eq!(choix(&["Aide.app", "Xen Secure.app", "Autre.app"]).as_deref(), Some("Xen Secure.app"));
+        assert_eq!(choix(&["XenSecure-1.4/XenSecure.app"]).as_deref(), Some("XenSecure-1.4/XenSecure.app"));
+        assert_eq!(choix(&["Uninstall XenSecure.app", "Xen.app"]).as_deref(), Some("Xen.app"));
+        assert_eq!(choix(&["A.app", "B.app"]), None);
+        assert_eq!(choix(&["XenSecure.exe", "XenSecure"]), None);
+    }
 
     /// Ce que laisse un paquet .msi fait par jpackage (FastStage) : le programme est deux dossiers plus bas, à côté de ses outils.
     #[test]
