@@ -1,14 +1,15 @@
-# Xenaris Launcher : plan de la première version
+# Xenaris Launcher : comment il est fait, et pourquoi
 
 Un seul endroit pour installer, ouvrir et mettre à jour les applications de Gabin (et les suivantes), dans l'esprit du client Riot,
-avec le même style que XenSecure. Tauri 2 : coquille en Rust (`src-tauri/`), interface en React (`ui/`). Linux et Windows d'abord.
+avec le même style que XenSecure. Tauri 2 : coquille en Rust (`src-tauri/`), interface en React (`ui/`). La même interface sert sur Android (`android/`), avec un moteur en TypeScript (`ui/src/mobile/`).
 
 ## Ce qu'il fait
 1. **Bibliothèque** : les applications du catalogue et celles que l'utilisateur ajoute (adresse d'un dépôt GitHub, ou d'un site).
 2. **Page d'une application** : gros bouton unique (Installer → progression → Ouvrir → Mettre à jour), nouveautés, version, taille, désinstaller.
 3. **Mises à jour** : cherchées à l'ouverture puis toutes les 30 minutes, installées seules (réglage, actif d'origine). Une application ouverte n'est jamais
    touchée : la mise à jour part dès qu'elle se ferme. Un serveur Docker, lui, reste allumé : ses images sont téléchargées d'abord, puis ses conteneurs remplacés.
-4. **Réglages** : mises à jour automatiques, démarrer avec le PC, jeton GitHub pour les dépôts privés (coffre du système, jamais dans un fichier), dossier d'installation (affiché).
+4. **Réglages** : mises à jour automatiques, démarrer avec le PC, compte GitHub (coffre du système, jamais dans un fichier), dossier d'installation (affiché).
+5. **Administration** : le catalogue commun, pour le compte GitHub qui peut écrire dans ce dépôt.
 
 ## Trois sortes d'applications
 | `kind` | Installer | Ouvrir | Mettre à jour |
@@ -17,7 +18,7 @@ avec le même style que XenSecure. Tauri 2 : coquille en Rust (`src-tauri/`), in
 | `docker` | prend `compose.yaml` dans la version, `docker compose -p <id> up -d --pull always` | ouvre l'adresse locale | nouveau `compose.yaml`, `pull`, puis `up -d` ; gardée si les conteneurs vont bien et que l'adresse répond |
 | `web` | rien | ouvre l'adresse dans le navigateur | rien |
 
-Fichiers reconnus (`release`) : Linux `.AppImage` ; Windows `*-setup.exe` NSIS (`/S /D=dossier`) ou `.zip` portable. Rien d'autre n'est tenté :
+Fichiers reconnus (`release`) : Linux `.AppImage` ; Windows `*-setup.exe` NSIS (`/S /D=dossier`), `.msi` (extrait par `msiexec /a`) ou `.zip` portable ; Android `.apk`. Rien d'autre n'est tenté :
 l'application est alors « pas disponible sur ce système », avec le lien de la page des versions.
 
 ## Quand une nouvelle version ne démarre pas
@@ -33,9 +34,21 @@ ne redémarre, c'est dit tel quel, et rien n'est effacé. Chaque étape est not�
 - Le jeton ne part que vers `api.github.com` ; les redirections vers le stockage de GitHub se font sans lui. Il n'est jamais renvoyé à l'interface ni écrit dans un journal.
 - CSP stricte, capacités Tauri minimales, aucune page distante dans la fenêtre du launcher.
 
+## Catalogue commun et administrateur
+Pas de serveur, pas de base, pas de mot de passe à nous : `catalogue.json`, à la racine de ce dépôt, est lu par tous les launchers par l'API GitHub (ETag, copie
+sur le disque, copie embarquée en dernier recours). L'administrateur est celui à qui GitHub permet d'écrire dans ce dépôt : la même confiance que pour le launcher
+lui-même, qui se met à jour d'ici. Cacher la page Administration n'est qu'un confort : sans ce droit, GitHub refuse l'écriture.
+
+- Une ligne du catalogue passe les mêmes contrôles qu'un ajout de l'utilisateur ; une ligne abîmée est ignorée, un fichier illisible laisse le catalogue d'avant.
+- La page Administration ne touche GitHub que par la commande `github`, bornée en Rust : lire, écrire un fichier, créer une branche, ouvrir une pull request.
+  Le jeton n'arrive jamais dans l'interface.
+- Se connecter : la session de GitHub CLI si l'ordinateur en a une, sinon un code à taper sur GitHub (application GitHub de l'administrateur, jeton de huit heures
+  renouvelé seul), sinon un jeton à coller.
+- L'ajout automatique se fait depuis le launcher de l'administrateur : il faudrait sinon laisser un jeton d'écriture sur un serveur.
+
 ## Hors de cette version (à dire, pas à faire)
-Compte, boutique, chat, macOS, applications Android (le code garde `lib.rs` + `main.rs` comme le demande Tauri mobile, sans rien promettre).
+Boutique, paiement, chat, macOS, et les iPhone : Apple n'y laisse installer que ce qui vient de l'App Store.
 
 ## Catalogue de départ
-`catalogue.json`, embarqué : XenSecure (`release`, dépôt `XenarisSaaS/XenSecure`) et XenSecure Serveur (`docker`, même dépôt, port 3000). Les autres applications
-de Gabin s'ajoutent par leur adresse : ne pas inventer de dépôt ni d'adresse.
+XenSecure (`release`, dépôt `XenarisSaaS/XenSecure`), FastStage (`release`, dépôt `xXxenarisXx/FastStage`) et XenSecure Serveur (`docker`, dépôt de XenSecure, port 3000).
+Les suivantes s'ajoutent depuis la page Administration.
