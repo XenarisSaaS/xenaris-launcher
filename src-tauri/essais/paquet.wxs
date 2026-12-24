@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="FastStage" Language="1036" Version="1.0.42" Manufacturer="Xenaris" UpgradeCode="7f1e2d3c-4b5a-4968-8776-655443322110">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perUser"/>
+    <Media Id="1" Cabinet="d.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder" Name="LocalAppData">
+        <Directory Id="INSTALLDIR" Name="FastStage-Appli">
+          <Component Id="Exe" Guid="1f1e2d3c-4b5a-4968-8776-655443322111"><File Id="Exe" Source="src/FastStage.exe" KeyPath="yes"/></Component>
+          <Directory Id="APPD" Name="app"><Component Id="Jar" Guid="1f1e2d3c-4b5a-4968-8776-655443322112"><File Id="Jar" Source="src/app.jar" KeyPath="yes"/></Component></Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="F" Level="1"><ComponentRef Id="Exe"/><ComponentRef Id="Jar"/></Feature>
+  </Product>
+</Wix>

@@ -486,6 +486,21 @@ mod tests {
         assert_eq!(programme_en_profondeur(dossier.path(), &["FastStage"]).unwrap(), "LocalAppData/FastStage-Appli/FastStage.exe");
     }
 
+    /// Un vrai paquet (essais/paquet.msi, fait avec « wixl -o paquet.msi paquet.wxs ») et le vrai msiexec : la CI Windows le passe.
+    #[cfg(windows)]
+    #[test]
+    fn vrai_paquet_windows() {
+        let dossier = tempfile::tempdir().unwrap();
+        let (recu, cible) = (dossier.path().join("Fast Stage.msi"), dossier.path().join("v 1.0.0"));
+        fs::write(&recu, include_bytes!("../essais/paquet.msi")).unwrap();
+        fs::create_dir(&cible).unwrap();
+        assert!(extraire_msi(&recu, &cible).is_ok());
+        let programme = programme_en_profondeur(&cible, &["faststage"]);
+        assert!(programme.is_ok_and(|p| p.ends_with("FastStage-Appli/FastStage.exe")) && !cible.join("Fast Stage.msi").exists());
+        fs::write(&recu, b"pas un paquet").unwrap();
+        assert!(extraire_msi(&recu, &cible).is_err());
+    }
+
     #[test]
     fn dix_fois_par_seconde_au_plus() {
         let debut = Instant::now();
