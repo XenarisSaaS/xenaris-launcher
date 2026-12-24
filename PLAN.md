@@ -6,18 +6,25 @@ avec le même style que XenSecure. Tauri 2 : coquille en Rust (`src-tauri/`), in
 ## Ce qu'il fait
 1. **Bibliothèque** : les applications du catalogue et celles que l'utilisateur ajoute (adresse d'un dépôt GitHub, ou d'un site).
 2. **Page d'une application** : gros bouton unique (Installer → progression → Ouvrir → Mettre à jour), nouveautés, version, taille, désinstaller.
-3. **Mises à jour** : cherchées à l'ouverture puis toutes les 30 minutes, installées seules (réglage, actif d'origine), jamais pendant que l'application tourne.
+3. **Mises à jour** : cherchées à l'ouverture puis toutes les 30 minutes, installées seules (réglage, actif d'origine). Une application ouverte n'est jamais
+   touchée : la mise à jour part dès qu'elle se ferme. Un serveur Docker, lui, reste allumé : ses images sont téléchargées d'abord, puis ses conteneurs remplacés.
 4. **Réglages** : mises à jour automatiques, démarrer avec le PC, jeton GitHub pour les dépôts privés (coffre du système, jamais dans un fichier), dossier d'installation (affiché).
 
 ## Trois sortes d'applications
 | `kind` | Installer | Ouvrir | Mettre à jour |
 |---|---|---|---|
 | `release` | dernier fichier publié sur GitHub Releases pour ce système | lance le programme | nouvelle version à côté, l'ancienne gardée jusqu'au premier lancement réussi |
-| `docker` | prend `compose.yaml` dans la version, `docker compose -p <id> up -d` | ouvre l'adresse locale | `docker compose up -d --pull always` |
+| `docker` | prend `compose.yaml` dans la version, `docker compose -p <id> up -d --pull always` | ouvre l'adresse locale | nouveau `compose.yaml`, `pull`, puis `up -d` ; gardée si les conteneurs vont bien et que l'adresse répond |
 | `web` | rien | ouvre l'adresse dans le navigateur | rien |
 
 Fichiers reconnus (`release`) : Linux `.AppImage` ; Windows `*-setup.exe` NSIS (`/S /D=dossier`) ou `.zip` portable. Rien d'autre n'est tenté :
 l'application est alors « pas disponible sur ce système », avec le lien de la page des versions.
+
+## Quand une nouvelle version ne démarre pas
+La précédente revient, la version est retenue comme refusée (plus proposée ni réessayée seule, jusqu'à la suivante) et l'explication reste affichée, même après
+un redémarrage du launcher. Pour un serveur Docker : les empreintes de ses images sont notées avant le téléchargement, puis leurs noms leur sont rendus ; si la
+nouvelle version a transformé les données, la commande `restore` du catalogue remet la copie d'avant (XenSecure en fait une avant chaque migration). Si rien
+ne redémarre, c'est dit tel quel, et rien n'est effacé. Chaque étape est notée avant de commencer : coupée, la mise à jour se finit plus tard.
 
 ## Sécurité (non négociable)
 - Un fichier n'est exécuté qu'après vérification de l'empreinte `digest` (sha256) donnée par l'API GitHub, en HTTPS. Pas d'empreinte : pas d'installation.

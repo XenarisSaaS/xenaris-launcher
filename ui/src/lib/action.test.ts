@@ -32,6 +32,22 @@ test('un site s’ouvre toujours, un serveur allumé aussi', () => {
   assert.equal(mainButton(app({ status: 'running' }, { kind: 'docker' })).gesture, 'open');
 });
 
+test('un serveur se met à jour sans qu’on l’arrête', () => {
+  const server = app({ status: 'running', installed, latest, updatable: true }, { kind: 'docker' });
+  assert.deepEqual(mainButton(server), { label: 'Mettre à jour', gesture: 'update' });
+  assert.equal(sideButton(server)?.gesture, 'stop');
+  for (const autoUpdate of [true, false]) assert.equal(hint(server, { settings: { autoUpdate } }), 'Version 1.5.0. Coupure de quelques secondes, tes données restent.');
+});
+
+test('version refusée : l’explication reste, l’application marche', () => {
+  const back = { installed, latest, problem: { message: 'La version 1.5.0 n’a pas démarré.' } };
+  assert.equal(statusLine(app({ ...back, status: 'ready' })).text, 'Installée');
+  assert.equal(statusLine(app({ ...back, status: 'running' }, { kind: 'docker' })).tone, 'good');
+  // Le serveur n'est pas revenu non plus.
+  assert.equal(statusLine(app({ ...back, status: 'ready' }, { kind: 'docker' })).tone, 'critical');
+  assert.equal(hint(app({ ...back, status: 'ready' })), 'Version 1.4.0. La 1.5.0 n’a pas démarré ici.');
+});
+
 test('le bouton répond dès le clic, avant la première nouvelle du launcher', () => {
   assert.deepEqual(mainButton(app({}), 'install'), { label: 'Préparation' });
   assert.deepEqual(mainButton(working('download'), 'cancel'), { label: 'Annulation' });
@@ -90,7 +106,6 @@ test('la ligne sous le bouton', () => {
   assert.equal(plain(hint(app({ status: 'ready', installed, latest, updatable: true }))), 'Version 1.5.0, 90 Mo à télécharger');
   assert.match(hint(app({ status: 'running', installed, latest, updatable: true }), { settings: { autoUpdate: true } }), /s’installera quand/);
   assert.match(hint(app({ status: 'running', installed, latest, updatable: true }), { settings: { autoUpdate: false } }), /^Arrête-la/);
-  assert.match(hint(app({ status: 'running', installed, latest, updatable: true }, { kind: 'docker' }), { settings: { autoUpdate: true } }), /^Arrête-la/);
   assert.equal(hint(app({ status: 'ready', installed: { ...installed, version: '1.5.0' } }), { quietFrom: 'v1.4.0' }), 'Mise à jour toute seule, de la 1.4.0 à la 1.5.0.');
 });
 

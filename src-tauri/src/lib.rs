@@ -113,7 +113,7 @@ fn creer_moteur(app: &AppHandle) -> Result<Arc<Moteur>, Box<dyn std::error::Erro
             };
         }),
         essai: Duration::from_secs(10),
-        reponse: Duration::from_secs(90),
+        reponse: Duration::from_secs(180), // comme le metteur à jour de XenSecure : sa santé se vérifie toutes les 30 secondes
     };
     // Dossier local : sous Windows, l'autre suit l'utilisateur d'un ordinateur à l'autre, applications comprises.
     Moteur::ouvrir(app.path().app_local_data_dir()?, dehors)

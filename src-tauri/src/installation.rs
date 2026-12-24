@@ -59,6 +59,16 @@ pub struct Posee {
     pub dossier: String,
     /// Ce qu'on lance (ou compose.yaml), relatif au sous-dossier
     pub programme: String,
+    /// Docker : les images avec lesquelles elle tournait, notées avant d'en télécharger d'autres sous les mêmes noms.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Image>,
+}
+
+/// « ghcr.io/xenaris/app:latest » change de contenu à chaque version ; son empreinte, jamais.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Image {
+    pub nom: String,
+    pub empreinte: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,9 +77,32 @@ pub struct Fiche {
     /// Gardée tant que l'actuelle n'a pas démarré une fois.
     #[serde(default)]
     pub precedente: Option<Posee>,
-    /// Une version qui s'est arrêtée aussitôt : elle n'est pas réinstallée toute seule.
     #[serde(default)]
-    pub refusee: Option<String>,
+    pub refusee: Option<Refusee>,
+    /// Docker : une mise à jour coupée en route, à finir dès que possible.
+    #[serde(default)]
+    pub chantier: Option<Chantier>,
+}
+
+/// Une version qui n'a pas démarré : elle n'est pas réinstallée toute seule, et l'explication reste tant que c'est la dernière publiée.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Refusee {
+    pub version: String,
+    pub probleme: Problem,
+    /// Docker : la précédente n'est pas revenue non plus. Ce n'est pas l'utilisateur qui a éteint : la prochaine version démarrera seule.
+    #[serde(default)]
+    pub eteinte: bool,
+}
+
+/// Où en était la mise à jour d'une application Docker (serveur.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Chantier {
+    /// Images en cours de téléchargement : certains noms désignent peut-être déjà les nouvelles.
+    Images,
+    /// La nouvelle version démarre, personne ne sait encore si elle marche.
+    Essai,
+    /// Elle ne marche pas, la précédente revient.
+    Retour,
 }
 
 const FICHE: &str = "installation.json";
@@ -94,7 +127,7 @@ impl Place {
         if entiere(&fiche.actuelle) {
             return Some(fiche);
         }
-        fiche.precedente.map(|actuelle| Fiche { actuelle, precedente: None, refusee: None })
+        fiche.precedente.map(|actuelle| Fiche { actuelle, precedente: None, refusee: None, chantier: None })
     }
 
     pub fn enregistrer(&self, fiche: &Fiche) -> io::Result<()> {
@@ -412,7 +445,7 @@ mod tests {
     }
 
     fn posee(version: &str) -> Posee {
-        Posee { version: version.into(), at: String::new(), bytes: 1, dossier: format!("v{version}"), programme: "app".into() }
+        Posee { version: version.into(), at: String::new(), bytes: 1, dossier: format!("v{version}"), programme: "app".into(), images: Vec::new() }
     }
 
     #[test]
@@ -427,7 +460,7 @@ mod tests {
         for chemin in ["v1/app", "v2/app", "v3/app", "reception/x.part", "installation.tmp", "projet/.env"] {
             creer(chemin);
         }
-        let fiche = Fiche { actuelle: posee("2"), precedente: Some(posee("1")), refusee: None };
+        let fiche = Fiche { actuelle: posee("2"), precedente: Some(posee("1")), refusee: None, chantier: None };
         place.enregistrer(&fiche).unwrap();
         place.menage(place.fiche().as_ref());
         let reste = || {
@@ -457,7 +490,12 @@ mod tests {
         let place = Place::new(racine.path(), "essai");
         for (dossier, programme) in [("..", "programme"), ("v1", "../../programme"), ("v1", "/bin/sh"), ("", "../programme")] {
             place
-                .enregistrer(&Fiche { actuelle: Posee { dossier: dossier.into(), programme: programme.into(), ..posee("1") }, precedente: None, refusee: None })
+                .enregistrer(&Fiche {
+                    actuelle: Posee { dossier: dossier.into(), programme: programme.into(), ..posee("1") },
+                    precedente: None,
+                    refusee: None,
+                    chantier: None,
+                })
                 .unwrap();
             assert_eq!(place.fiche(), None, "{dossier} {programme}");
         }

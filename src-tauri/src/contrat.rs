@@ -26,6 +26,10 @@ pub struct AppInfo {
     pub icon: Option<String>,
     #[serde(default)]
     pub added: bool,
+    /// Pas dans le contrat : lu dans le catalogue seulement, jamais envoyé à l'interface ni accepté d'un ajout. Le service et la
+    /// commande qui remettent les données d'avant une mise à jour ratée (serveur.rs).
+    #[serde(default, skip_serializing)]
+    pub restore: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -72,7 +76,7 @@ pub struct Progress {
 }
 
 /// Une phrase, et quoi faire. Ce qui est technique va dans `detail`. Jamais de jeton, ni dans l'une ni dans l'autre.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,6 +175,7 @@ mod tests {
             url: Some("http://localhost:1".into()),
             icon: Some("essai".into()),
             added: true,
+            restore: Some(vec!["service".into()]),
         }
     }
 

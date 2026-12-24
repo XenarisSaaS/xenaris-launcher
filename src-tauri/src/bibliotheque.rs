@@ -12,7 +12,7 @@ pub fn catalogue() -> Vec<AppInfo> {
 /// Le fichier des ajouts est à l'utilisateur : une ligne abîmée ou inventée est ignorée, les autres restent.
 pub fn ajoutees(lignes: Vec<Value>) -> Vec<AppInfo> {
     let lues = lignes.into_iter().filter_map(|ligne| serde_json::from_value::<AppInfo>(ligne).ok());
-    lues.filter(|info| info.kind != Kind::Docker && valide(info)).map(|info| AppInfo { added: true, icon: None, ..info }).collect()
+    lues.filter(|info| info.kind != Kind::Docker && valide(info)).map(|info| AppInfo { added: true, icon: None, restore: None, ..info }).collect()
 }
 
 /// Une fiche dont tout ce qui servira à construire un chemin, une adresse ou une commande est sûr.
@@ -89,6 +89,7 @@ pub fn lire_adresse(adresse: &str, prises: &[AppInfo]) -> Result<AppInfo, String
         url: adresse,
         icon: None,
         added: true,
+        restore: None,
     })
 }
 

@@ -16,6 +16,7 @@
     "kind": "docker",
     "repo": "XenarisSaaS/XenSecure",
     "url": "http://localhost:3000",
-    "icon": "xensecure-serveur"
+    "icon": "xensecure-serveur",
+    "restore": ["api", "node", "src/cli/restore-database.ts"]
   }
 ]

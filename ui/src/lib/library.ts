@@ -1,6 +1,6 @@
 import type { App, AppState } from '../contrat.ts';
 import { announcement } from './announce.ts';
-import type { Gesture } from './action.ts';
+import { refused, type Gesture } from './action.ts';
 
 interface Pace {
   at: number;
@@ -47,8 +47,9 @@ const without = <T>(record: Record<string, T>, id: string): Record<string, T> =>
  * L'état dit-il que le geste a pris fin ? Chaque geste émet d'abord un état intermédiaire : la progression continue d'arriver
  * pendant qu'on annule, l'application tourne encore pendant qu'on l'arrête. Installer et mettre à jour ont, eux, leurs propres étapes à montrer.
  */
-function answers(gesture: Gesture, { status, problem }: AppState): boolean {
-  if (gesture === 'install' || gesture === 'update' || problem) return true;
+function answers(gesture: Gesture, { status, problem }: AppState, before: AppState | undefined): boolean {
+  // Un problème déjà affiché (une version refusée) n'est pas la réponse à ce geste.
+  if (gesture === 'install' || gesture === 'update' || (problem && problem.message !== before?.problem?.message)) return true;
   if (gesture === 'open') return status === 'running';
   return gesture === 'stop' ? status !== 'running' : status !== 'working';
 }
@@ -66,13 +67,14 @@ function paceOf(previous: Pace | undefined, { status, progress }: AppState, at: 
 
 /**
  * Première rencontre avec une version, ou mise à jour demandée : elle est connue. Sinon on garde l'ancienne, pour pouvoir le dire.
- * Encore à mettre à jour : ce n'est pas une nouveauté mais un retour à la version d'avant, dont `problem` parle déjà.
+ * Encore à mettre à jour, ou version refusée : ce n'est pas une nouveauté mais un retour à celle d'avant, dont `problem` parle déjà.
  */
-function know(library: Library, { id, status, installed, updatable }: AppState): Pick<Library, 'seen' | 'asked'> {
+function know(library: Library, state: AppState): Pick<Library, 'seen' | 'asked'> {
+  const { id, status, installed, updatable } = state;
   const { seen, asked } = library;
   if (!installed) return status === 'absent' ? { seen: without(seen, id), asked: without(asked, id) } : { seen, asked };
   if (seen[id] === installed.version) return { seen, asked };
-  if (seen[id] !== undefined && !asked[id] && !updatable) return { seen, asked };
+  if (seen[id] !== undefined && !asked[id] && !updatable && !refused(state)) return { seen, asked };
   return { seen: { ...seen, [id]: installed.version }, asked: without(asked, id) };
 }
 
@@ -91,14 +93,14 @@ export function reduce(library: Library, event: LibraryEvent): Library {
       const { id } = state;
       const pace = paceOf(library.pace[id], state, at);
       const sent = library.sent[id];
+      const known = library.apps?.find((app) => app.info.id === id);
       const next: Library = {
         ...library,
         ...know(library, state),
         fresh: { ...library.fresh, [id]: state },
         pace: pace ? { ...library.pace, [id]: pace } : without(library.pace, id),
-        sent: sent && answers(sent, state) ? without(library.sent, id) : library.sent,
+        sent: sent && answers(sent, state, known?.state) ? without(library.sent, id) : library.sent,
       };
-      const known = library.apps?.find((app) => app.info.id === id);
       if (!known) return next;
       next.apps = library.apps?.map((app) => (app === known ? { info: app.info, state } : app));
       next.said = announcement(known, state, sent) ?? library.said;
@@ -119,14 +121,14 @@ export function reduce(library: Library, event: LibraryEvent): Library {
 
     case 'refused': {
       const { id, message } = event;
-      const refused = library.apps?.find((app) => app.info.id === id);
+      const target = library.apps?.find((app) => app.info.id === id);
       const next = { ...library, sent: without(library.sent, id), asked: without(library.asked, id) };
       // Le launcher a déjà dit ce qui n'allait pas, souvent avec un détail : on garde sa version.
-      if (!refused || refused.state.problem) return next;
+      if (!target || target.state.problem) return next;
       return {
         ...next,
-        apps: library.apps?.map((app) => (app === refused ? { info: app.info, state: { ...app.state, problem: { message } } } : app)),
-        said: `${refused.info.name} : ${message}`,
+        apps: library.apps?.map((app) => (app === target ? { info: app.info, state: { ...app.state, problem: { message } } } : app)),
+        said: `${target.info.name} : ${message}`,
       };
     }
 
