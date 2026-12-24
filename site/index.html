@@ -10,7 +10,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="description" content="Un seul endroit pour installer, ouvrir et garder à jour les applications de Xenaris. Windows, Android et Linux." />
+    <meta name="description" content="Un seul endroit pour installer, ouvrir et garder à jour les applications de Xenaris. Windows, Mac, Linux et Android." />
     <title>Xenaris Launcher</title>
     <link rel="icon" type="image/svg+xml" href="icone.svg" />
     <link rel="stylesheet" href="style.css" />
@@ -19,18 +19,34 @@
   <body>
     <main>
       <section class="hero" aria-labelledby="titre">
-        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
-          <circle cx="32" cy="32" r="32" />
-          <path transform="translate(16 16) scale(.32)" d="M49.9 67L38.5 53.4H30.4L0 89.6H30.4ZM100 10.5H69L53.1 27.9L68.9 45.9ZM0 10.5L33.6 49.1H41.9L56.2 66.2L53.4 71.2L68.7 89.6H100L31.1 10.5Z" />
-        </svg>
+        <!-- Le plan du logo, au trait : il s'encre quand le téléchargement part, comme l'affiche d'une application dans le launcher. -->
+        <div class="plan" aria-hidden="true">
+          <svg viewBox="0 0 100 100"><path d="M49.9 67L38.5 53.4H30.4L0 89.6H30.4ZM100 10.5H69L53.1 27.9L68.9 45.9ZM0 10.5L33.6 49.1H41.9L56.2 66.2L53.4 71.2L68.7 89.6H100L31.1 10.5Z" /></svg>
+          <div class="plan-ink">
+            <svg viewBox="0 0 100 100"><path d="M49.9 67L38.5 53.4H30.4L0 89.6H30.4ZM100 10.5H69L53.1 27.9L68.9 45.9ZM0 10.5L33.6 49.1H41.9L56.2 66.2L53.4 71.2L68.7 89.6H100L31.1 10.5Z" /></svg>
+          </div>
+        </div>
+
+        <!-- Les trois éclats du X s'assemblent dans leur rond : la même ouverture que le launcher (ui/public/ouverture.css). -->
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 100 100">
+            <path class="shard shard-main" d="M0 10.5L33.6 49.1H41.9L56.2 66.2L53.4 71.2L68.7 89.6H100L31.1 10.5Z" />
+            <path class="shard shard-left" d="M49.9 67L38.5 53.4H30.4L0 89.6H30.4Z" />
+            <path class="shard shard-right" d="M100 10.5H69L53.1 27.9L68.9 45.9Z" />
+          </svg>
+        </span>
         <h1 id="titre">Xenaris Launcher</h1>
         <p class="lead">Un seul endroit pour installer, ouvrir et garder à jour les applications de Xenaris.</p>
 
-        <!-- Rempli par page.js : le bon fichier pour cet appareil, puis les autres. -->
+        <!-- Rempli par page.js : UN bouton, le bon fichier pour cet appareil. -->
         <div id="telecharger" aria-live="polite" aria-busy="true">
-          <p class="wait">Recherche de la dernière version…</p>
+          <p class="button main ghost" aria-hidden="true"></p>
+          <p class="note wait">Recherche de la dernière version…</p>
         </div>
         <noscript><p>Cette page a besoin de JavaScript pour trouver la dernière version.</p></noscript>
+
+        <!-- Après le clic : les étapes d'installation de ce système (modèles ci-dessous). -->
+        <section id="etapes" aria-labelledby="etapes-titre" tabindex="-1" hidden></section>
       </section>
 
       <section aria-labelledby="applications">
@@ -41,5 +57,137 @@
         </div>
       </section>
     </main>
+
+    <!--
+      Les étapes, par système. Chaque dessin est un croquis de ce que l'écran montrera, sans image : des boîtes et les mots à chercher.
+      L'élément à toucher est le seul rempli d'encre (classe « cible »). Les dessins sont cachés aux lecteurs d'écran : le texte dit tout.
+    -->
+    <template id="etapes-windows">
+      <h2 id="etapes-titre">Le téléchargement est parti. Ensuite, sur Windows :</h2>
+      <ol class="steps">
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="chip"><span class="glyph"></span><span data-file>xenaris-launcher-setup.exe</span></div>
+          </div>
+          <h3>Ouvre le fichier téléchargé</h3>
+          <p>Il est dans la barre de ton navigateur, ou dans le dossier Téléchargements.</p>
+        </li>
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="panel">
+              <p class="panel-title">Windows a protégé votre ordinateur</p>
+              <p class="lines"></p>
+              <p><span class="cible souligne">Informations complémentaires</span></p>
+              <p class="panel-foot"><span class="pill">Ne pas exécuter</span></p>
+            </div>
+          </div>
+          <h3>Choisis « Informations complémentaires »</h3>
+          <p>Windows ne connaît pas encore ce fichier : il affiche cet avertissement bleu.</p>
+        </li>
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="panel">
+              <p class="panel-title">Windows a protégé votre ordinateur</p>
+              <p class="lines"></p>
+              <p class="panel-foot"><span class="pill cible">Exécuter quand même</span><span class="pill">Ne pas exécuter</span></p>
+            </div>
+          </div>
+          <h3>Puis « Exécuter quand même »</h3>
+          <p>L’installation prend quelques secondes, et le launcher s’ouvre.</p>
+        </li>
+      </ol>
+    </template>
+
+    <template id="etapes-android">
+      <h2 id="etapes-titre">Le téléchargement est parti. Ensuite, sur Android :</h2>
+      <ol class="steps">
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="chip"><span class="glyph"></span><span>Téléchargement terminé</span><span class="pill cible">Ouvrir</span></div>
+          </div>
+          <h3>Ouvre le fichier téléchargé</h3>
+          <p>Depuis la notification, ou depuis les téléchargements de ton navigateur.</p>
+        </li>
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="panel">
+              <p class="panel-title">Installer des applis inconnues</p>
+              <p class="row-switch"><span>Autoriser cette source</span><span class="switch cible"></span></p>
+            </div>
+          </div>
+          <h3>Autorise ton navigateur à installer</h3>
+          <p>Android le demande une seule fois : active « Autoriser cette source », puis reviens en arrière.</p>
+        </li>
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="panel">
+              <p class="panel-title">Xenaris Launcher</p>
+              <p class="lines"></p>
+              <p class="panel-foot"><span class="pill">Annuler</span><span class="pill cible">Installer</span></p>
+            </div>
+          </div>
+          <h3>Touche « Installer »</h3>
+          <p>Le launcher apparaît ensuite parmi tes applications.</p>
+        </li>
+      </ol>
+    </template>
+
+    <template id="etapes-mac">
+      <h2 id="etapes-titre">Le téléchargement est parti. Ensuite, sur Mac :</h2>
+      <ol class="steps">
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="chip"><span class="glyph"></span><span data-file>Xenaris Launcher.dmg</span></div>
+          </div>
+          <h3>Ouvre le fichier .dmg</h3>
+          <p>Il est dans ton dossier Téléchargements.</p>
+        </li>
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="drag"><span class="app cible"></span><span class="arrow"></span><span class="folder"></span></div>
+            <div class="drag-names"><span>Xenaris Launcher</span><span>Applications</span></div>
+          </div>
+          <h3>Glisse le launcher dans Applications</h3>
+          <p>La fenêtre qui s’ouvre montre les deux icônes côte à côte.</p>
+        </li>
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="menu"><span class="cible">Ouvrir</span><span>Afficher le contenu du paquet</span><span>Placer dans la corbeille</span></div>
+          </div>
+          <h3>La première fois : clic droit, « Ouvrir »</h3>
+          <p>L’application n’est pas signée par Apple : un double-clic est refusé. Si macOS refuse encore, va dans Réglages Système, Confidentialité et sécurité, « Ouvrir quand même ».</p>
+        </li>
+      </ol>
+    </template>
+
+    <template id="etapes-linux">
+      <h2 id="etapes-titre">Le téléchargement est parti. Ensuite, sur Linux :</h2>
+      <ol class="steps">
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="panel">
+              <p class="panel-title">Propriétés, Permissions</p>
+              <p class="row-switch"><span>Exécutable comme un programme</span><span class="switch cible"></span></p>
+            </div>
+          </div>
+          <h3>Rends le fichier exécutable</h3>
+          <p>Clic droit sur le fichier, Propriétés, Permissions.</p>
+        </li>
+        <li>
+          <div class="shot" aria-hidden="true">
+            <div class="chip"><span class="glyph"></span><span data-file>xenaris-launcher.AppImage</span></div>
+          </div>
+          <h3>Ouvre-le</h3>
+          <p>Un double-clic suffit. Rien d’autre à installer.</p>
+        </li>
+      </ol>
+      <div class="command">
+        <p>Ou, d’une seule commande, dans un terminal ouvert là où est le fichier :</p>
+        <div class="command-line">
+          <code id="commande">chmod +x xenaris-launcher.AppImage &amp;&amp; ./xenaris-launcher.AppImage</code>
+          <button type="button" class="button" id="copier">Copier</button>
+        </div>
+      </div>
+    </template>
   </body>
 </html>

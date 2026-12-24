@@ -4,6 +4,9 @@
     <!-- « canvas » de ui/src/index.css -->
     <color name="fond">#f5f5f7</color>
     <color name="icone">#1d1d1f</color>
+    <!-- L'écran de démarrage (Android 12 et plus) : le logo de la barre, « ink » sur « surface », comme ui/public/ouverture.css -->
+    <color name="ouverture_disque">#1d1d1f</color>
+    <color name="ouverture_marque">#ffffff</color>
     <bool name="clair">true</bool>
     <!-- Le thème dit à la page si elle est claire ou sombre (prefers-color-scheme). -->
     <style name="Base" parent="@android:style/Theme.Material.Light.NoActionBar" />

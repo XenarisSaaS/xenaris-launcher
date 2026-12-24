@@ -12,6 +12,8 @@
   }
   try {
     var shift = window.XenarisAndroid ? window.XenarisAndroid.ouverture() : '';
+    // L'écran a été recréé (changement de thème) : déjà jouée.
+    if (shift === 'deja') return root.classList.remove('opening');
     if (shift !== '' && isFinite(Number(shift))) {
       root.classList.add('android-splash');
       root.style.setProperty('--opening-shift', Number(shift) + 'px');

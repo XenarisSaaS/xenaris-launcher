@@ -9,17 +9,15 @@ const REPO = /^[A-Za-z0-9-]{1,39}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 /** Le nom de chaque système, et le fichier du launcher qui lui va (application.yml). */
 const SYSTEMS = {
   windows: { name: 'Windows', file: (name) => name.endsWith('-setup.exe') },
-  android: { name: 'Android', file: (name) => name === 'xenaris-launcher-android.apk' },
+  mac: { name: 'Mac', file: (name) => name.endsWith('.dmg') },
   linux: { name: 'Linux', file: (name) => name.endsWith('.appimage') },
+  android: { name: 'Android', file: (name) => name === 'xenaris-launcher-android.apk' },
 };
 
-/** Ce que Windows et Android disent avant d'installer : l'utilisateur doit s'y attendre. */
-const WARNING = {
-  windows: 'Windows peut dire qu’il « a protégé votre ordinateur », car il ne connaît pas encore ce fichier : choisis « Informations complémentaires », puis « Exécuter quand même ».',
-  android: 'Android 8 ou plus récent. Il te demandera d’autoriser ton navigateur à installer des applications : accepte, puis ouvre le fichier téléchargé.',
-  linux: 'Rends le fichier exécutable (Propriétés, Permissions), puis ouvre-le.',
-};
+/** Sous le bouton, en plus de la version : ce qu'il faut savoir avant de télécharger. Le reste est dans les étapes, après le clic. */
+const BEFORE = { android: 'Android 8 ou plus récent.', mac: 'L’application n’est pas signée par Apple : la suite t’explique comment l’ouvrir.' };
 
+/** Sans fichier pour lui dans la dernière version, un appareil Apple n'a pas de launcher : on le dit, avec la raison. */
 const APPLE = {
   ios: ['Pas de launcher sur iPhone et iPad.', 'Apple ne laisse installer des applications que depuis l’App Store et quelques boutiques agréées.'],
   mac: ['Pas encore de launcher sur Mac.', 'Il existe pour Windows, Android et Linux.'],
@@ -123,33 +121,82 @@ function safeSite(address) {
 
 // ---------------------------------------------------------------- Le launcher
 
+/** Les fichiers du launcher dans une version, par système. */
+function filesOf(release) {
+  return Object.entries(SYSTEMS).flatMap(([system, { name, file }]) => {
+    const asset = release?.assets?.find((one) => file(String(one.name).toLowerCase()));
+    return asset?.browser_download_url?.startsWith('https://github.com/') ? [{ system, name, address: asset.browser_download_url, size: asset.size, file: String(asset.name) }] : [];
+  });
+}
+
+/** Un lien de téléchargement : le navigateur prend le fichier, et la page montre la suite pour ce système. */
+function download(className, text, { system, address, file }) {
+  const element = link(className, text, address);
+  element.addEventListener('click', () => showSteps(system, file));
+  return element;
+}
+
 async function showLauncher(repo, device) {
   const release = await latest(repo);
-  const files = Object.entries(SYSTEMS).flatMap(([system, { name, file }]) => {
-    const asset = release?.assets?.find((one) => file(String(one.name).toLowerCase()));
-    return asset?.browser_download_url?.startsWith('https://github.com/') ? [{ system, name, address: asset.browser_download_url, size: asset.size }] : [];
-  });
+  const files = filesOf(release);
   const mine = files.find(({ system }) => system === device);
   const others = files.filter((file) => file !== mine);
   const version = String(release?.tag_name ?? '').replace(/^v(?=\d)/, '');
 
-  const [title, reason] = APPLE[device] ?? [];
+  // Un Mac dont la version a un .dmg est un appareil comme les autres.
+  const [title, reason] = (!mine && APPLE[device]) || [];
   const row = make('div', 'row');
   if (others.length > 0) {
-    row.append(make('p', 'hint', mine || title ? 'Pour un autre appareil :' : 'Télécharger pour :'), ...others.map(({ name, address }) => link('button', name, address)));
+    row.append(make('p', 'hint', mine || title ? 'Pour un autre appareil :' : 'Télécharger pour :'), ...others.map((file) => download('button', file.name, file)));
   }
   let lead;
-  if (mine) lead = link('button main', `Télécharger pour ${mine.name}`, mine.address);
+  if (mine) lead = download('button main', `Télécharger pour ${mine.name}`, mine);
   else if (title) lead = make('p', 'title', title);
   else if (files.length === 0) lead = link('button main', 'Voir les versions sur GitHub', releasesPage(repo));
 
   let note = reason;
-  if (mine) note = `Version ${version}, ${megabytes(mine.size)}. ${WARNING[device]}`;
+  if (mine) note = [`Version ${version}, ${megabytes(mine.size)}.`, BEFORE[device]].filter(Boolean).join(' ');
   else if (release?.empty) note = 'Aucune version n’est encore publiée.';
   else if (release?.missing) note = 'Le launcher est réservé aux invités : connecte-toi à GitHub avec le compte invité.';
   else if (!release) note = 'GitHub ne répond pas pour l’instant : les fichiers sont sur la page des versions.';
   else if (device && !reason) note = `La version ${version} n’a pas de fichier pour ${SYSTEMS[device].name}.`;
   fill('telecharger', lead, note && make('p', 'note', note), row.hasChildNodes() && row);
+}
+
+// ---------------------------------------------------------------- Les étapes, après le clic
+
+/** Un nom de fichier qu'on peut écrire dans une commande sans guillemets : rien qu'un terminal comprendrait autrement. */
+const PLAIN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Les deux ou trois étapes d'installation de ce système (modèles d'index.html), avec le vrai nom du fichier. */
+function showSteps(system, file) {
+  const template = document.getElementById(`etapes-${system}`);
+  const place = document.getElementById('etapes');
+  if (!template || !place) return;
+  place.replaceChildren(template.content.cloneNode(true));
+  for (const name of place.querySelectorAll('[data-file]')) name.textContent = file;
+
+  const command = place.querySelector('#commande');
+  if (command && PLAIN.test(file)) {
+    command.textContent = `chmod +x ${file} && ./${file}`;
+    const copy = place.querySelector('#copier');
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(command.textContent);
+        copy.textContent = 'Copié';
+      } catch {
+        // Presse-papiers refusé : la commande est sélectionnée, il reste Ctrl+C.
+        getSelection()?.selectAllChildren(command);
+      }
+    });
+  } else place.querySelector('.command')?.remove();
+
+  place.hidden = false;
+  // Le plan du logo s'encre : le téléchargement est parti.
+  place.closest('.hero').classList.add('parti');
+  // Un lecteur d'écran entend le titre des étapes ; la page descend juste assez pour les montrer.
+  place.focus({ preventScroll: true });
+  place.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
 // ---------------------------------------------------------------- Les applications
@@ -165,16 +212,17 @@ async function showApps(repo, device) {
   });
   if (apps.length === 0) return fill('liste', make('p', 'hint', 'Aucune application pour l’instant.'));
 
-  // Sur un appareil Apple, seul ce qui s'ouvre dans le navigateur sert : on commence par là.
+  // Sur un appareil Apple sans launcher, seul ce qui s'ouvre dans le navigateur sert : on commence par là.
   const web = apps.filter(({ kind }) => kind === 'web');
-  if (APPLE[device]) {
+  const browserOnly = APPLE[device] && !filesOf(await latest(repo)).some(({ system }) => system === device);
+  if (browserOnly) {
     document.querySelector('#applications + .hint').textContent =
-      web.length > 0 ? 'Celles qui ont un bouton « Ouvrir » marchent ici, dans ton navigateur.' : 'Aucune ne s’ouvre dans un navigateur pour l’instant : il faut Windows, Android ou Linux.';
+      web.length > 0 ? 'Celles qui ont un bouton « Ouvrir » marchent ici, dans ton navigateur.' : 'Aucune ne s’ouvre dans un navigateur pour l’instant : il faut un ordinateur ou un téléphone Android.';
   }
   const list = make('ul');
   // Safari oublie qu'une liste sans puces est une liste.
   list.setAttribute('role', 'list');
-  list.append(...(APPLE[device] ? [...web, ...apps.filter((app) => !web.includes(app))] : apps).map(card));
+  list.append(...(browserOnly ? [...web, ...apps.filter((app) => !web.includes(app))] : apps).map(card));
   fill('liste', list);
 }
 
