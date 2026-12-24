@@ -2,9 +2,10 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Xenaris Launcher",
   "mainBinaryName": "xenaris-launcher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "fr.xenaris.launcher",
   "build": {
+    "beforeBuildCommand": "npm run interface",
     "frontendDist": "../ui/dist"
   },
   "app": {

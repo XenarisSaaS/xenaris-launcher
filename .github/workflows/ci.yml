@@ -11,9 +11,10 @@ on:
 permissions:
   contents: read
 
-# Un nouveau commit sur une pull request arrête la vérification du précédent. Sur main, chaque commit garde la sienne.
+# Un nouveau commit sur une pull request arrête la vérification du précédent. Sur main, chaque commit garde la sienne : son groupe
+# n'est qu'à elle, car dans un groupe commun GitHub annule la vérification qui attend dès qu'une plus récente arrive.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -22,6 +23,7 @@ defaults:
 
 env:
   CARGO_INCREMENTAL: 0 # rien à reprendre d'une fois sur l'autre, et un cache plus petit
+  CARGO_PROFILE_DEV_DEBUG: 0 # pas d'informations de débogage : personne n'ouvre ces programmes, et le cache en est bien plus petit
   CARGO_TERM_COLOR: always
 
 jobs:

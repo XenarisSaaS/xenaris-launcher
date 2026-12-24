@@ -11,7 +11,8 @@ hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$point" "$image"
 trap 'hdiutil detach "$point" -force >/dev/null 2>&1 || true' EXIT
 rm -rf "$appli"
 ditto "$point/Xenaris Launcher.app" "$appli"
-hdiutil detach "$point"
+# Juste après la copie, macOS dit parfois l'image « occupée » (Spotlight la lit) : alors de force, il n'y a plus rien à y écrire.
+hdiutil detach "$point" || hdiutil detach "$point" -force
 trap - EXIT
 
 # Un seul programme pour Intel et Apple Silicon, et une signature entière : ad hoc, ou celle d'Apple si le dépôt en a les secrets.

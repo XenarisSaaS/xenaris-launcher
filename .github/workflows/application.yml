@@ -86,12 +86,15 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf xvfb rpm
-      - name: Interface
-        run: npm run interface
+          # xauth sert à xvfb-run : l'image de GitHub ne le promet pas.
+          sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf xvfb xauth
+      # Le numéro passe par un fichier : aucun guillemet à faire traverser à npx, qui sous Windows relance tout par cmd.exe.
+      - name: Numéro
+        run: printf '{"version":"%s"}\n' "${VERSION#v}" >"$RUNNER_TEMP/version.json"
+      # « tauri build » construit lui-même l'interface avant la coquille (beforeBuildCommand, tauri.conf.json) : jamais celle d'avant.
       - name: Paquets
         if: runner.os != 'macOS'
-        run: npx tauri build --config "{\"version\":\"${VERSION#v}\"}" -- --locked
+        run: npx tauri build --config "$RUNNER_TEMP/version.json" -- --locked
       # Un seul paquet pour Intel et Apple Silicon. Les secrets d'Apple sont facultatifs, et ne sont donnés qu'à cette étape :
       #  - sans eux : signature ad hoc (tauri.conf.json), celle qu'il faut pour démarrer sur Apple Silicon ;
       #  - avec le certificat : signature « Developer ID » ; avec le compte en plus : notarisation par Apple.
@@ -117,23 +120,31 @@ jobs:
           else
             echo "::notice title=macOS sans signature d'Apple::Signature ad hoc : à la première ouverture, macOS demandera de confirmer (README). Pour une vraie signature : les secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD et APPLE_SIGNING_IDENTITY."
           fi
-          npx tauri build --target universal-apple-darwin --config "{\"version\":\"${VERSION#v}\"}" -- --locked
+          npx tauri build --target universal-apple-darwin --config "$RUNNER_TEMP/version.json" -- --locked
       - name: Installés pour de vrai, ils s'ouvrent (Linux)
         if: runner.os == 'Linux'
         run: |
           deb=(src-tauri/target/release/bundle/deb/*.deb)
           rpm=("$PWD"/src-tauri/target/release/bundle/rpm/*.rpm)
           appimage=(src-tauri/target/release/bundle/appimage/*.AppImage)
-          # Ouvert vingt secondes, puis arrêté par nous (124) : toute autre fin veut dire qu'il s'est fermé seul.
+          # Ouvert vingt secondes, puis arrêté par nous (124) : toute autre fin veut dire qu'il s'est fermé seul. À quinze secondes,
+          # la page doit vivre aussi (le processus de WebKit) : plantée, elle laisserait une fenêtre ouverte mais vide.
           reste_ouvert() {
-            local fin=0
+            local fin=0 page="$RUNNER_TEMP/page-en-vie"
+            rm -f "$page"
+            { sleep 15; ! pgrep -f WebKitWebProcess >/dev/null || touch "$page"; } &
             timeout 20 xvfb-run -a "$@" || fin=$?
-            pkill -f xenaris-launcher || true # le nom entier : Linux ne garde que quinze lettres du nom court
+            wait
+            # Le nom entier : Linux ne garde que quinze lettres du nom court. Et la page avec lui : la suivante ne doit pas passer pour elle.
+            pkill -f 'xenaris-launcher|WebKitWebProcess' || true
             [ "$fin" -eq 124 ] || { echo "::error::$* s'est arrêté avant vingt secondes (code $fin)."; return 1; }
+            [ -f "$page" ] || { echo "::error::$* est resté ouvert, mais sa page s'est arrêtée (WebKitWebProcess)."; return 1; }
           }
 
           sudo apt-get install -yq "./${deb[0]}"
           reste_ouvert xenaris-launcher
+          # Une seconde fois sans accélération graphique, un réglage courant avec les cartes NVIDIA : WebKitGTK y a déjà planté.
+          WEBKIT_DISABLE_COMPOSITING_MODE=1 reste_ouvert xenaris-launcher
           # Debian 12 et Ubuntu 22.04 n'ont pas plus récent que glibc 2.35 : le launcher n'y démarrerait pas.
           if objdump -T /usr/bin/xenaris-launcher | grep -E 'GLIBC_2\.(3[6-9]|[4-9][0-9])'; then exit 1; fi
 
@@ -142,13 +153,17 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN=1 reste_ouvert "$RUNNER_TEMP/essai.AppImage"
 
           # Le .rpm : installé pour de vrai sur une Fedora, avec tout ce qu'il demande. Il n'y est pas ouvert (ni écran ni bureau dans
-          # le conteneur) : son programme est, à l'octet près, celui du .deb qui vient de l'être.
-          docker run --rm -v "$(dirname "${rpm[0]}"):/rpm:ro" fedora:latest bash -euc '
-            dnf install -y -q /rpm/*.rpm
-            if ldd /usr/bin/xenaris-launcher | grep "not found"; then exit 1; fi'
+          # le conteneur) : son programme, repris une fois installé, est celui du .deb qui vient de l'être, à trois octets près, ceux
+          # où Tauri inscrit dans chaque paquet son format (« DEB », « RPM ») pour que le programme sache comment il a été installé.
           mkdir "$RUNNER_TEMP/rpm"
-          (cd "$RUNNER_TEMP/rpm" && rpm2cpio "${rpm[0]}" | cpio -idm --quiet)
-          cmp "$RUNNER_TEMP/rpm/usr/bin/xenaris-launcher" /usr/bin/xenaris-launcher
+          docker run --rm -v "$(dirname "${rpm[0]}"):/rpm:ro" -v "$RUNNER_TEMP/rpm:/sortie" fedora:latest bash -euc '
+            dnf install -y -q /rpm/*.rpm
+            if ldd /usr/bin/xenaris-launcher | grep "not found"; then exit 1; fi
+            cp /usr/bin/xenaris-launcher /sortie/'
+          du_rpm=$RUNNER_TEMP/rpm/xenaris-launcher
+          [ "$(stat -c %s "$du_rpm")" -eq "$(stat -c %s /usr/bin/xenaris-launcher)" ]
+          ecart=$({ cmp -l "$du_rpm" /usr/bin/xenaris-launcher || true; } | wc -l)
+          [ "$ecart" -le 3 ] || { echo "::error::Le programme du .rpm n'est pas celui du .deb : $ecart octets diffèrent."; exit 1; }
       - name: Installé pour de vrai, il s'ouvre (Windows)
         if: runner.os == 'Windows'
         run: |

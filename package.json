@@ -1,7 +1,7 @@
 {
   "name": "@xenaris/launcher",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -14,7 +14,7 @@
     "verifier:android": "bash android/essais.sh && bash android/construire.sh --verifier",
     "verifier:workflows": "bash outils/verifier-workflows.sh",
     "dev": "npm run interface && tauri dev --no-dev-server",
-    "build": "npm run interface && tauri build"
+    "build": "tauri build"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1"

@@ -82,6 +82,8 @@ npm run dev         # ouvre le launcher
 npm run verifier    # l'interface et la coquille, comme la CI
 npm run build       # fabrique les paquets de ton système
 ```
+`npm run build` et `npx tauri build` construisent toujours l'interface d'abord (`beforeBuildCommand`, dans `src-tauri/tauri.conf.json`) : un paquet
+ne peut pas embarquer une interface d'avant.
 
 L'interface est dans `ui/` (React), le reste dans `src-tauri/` (Rust). `ui/src/contrat.ts` dit comment ils se parlent. Le pourquoi est dans [PLAN.md](PLAN.md).
 
@@ -111,7 +113,8 @@ PATH=~/.cache/xenaris-lint/bin:$PATH npm run verifier:workflows
 Dependabot propose chaque semaine les mises à jour (actions, npm, cargo, outils de relecture), groupées.
 
 ## Publier une version du launcher
-La toute première fois, `outils/paquet.sh` fabrique un script qui crée le dépôt, la clé Android, la page de téléchargement et la première version. Ensuite,
+La toute première fois, `outils/paquet.sh` fabrique un script qui crée le dépôt, la clé Android, la page de téléchargement et la première version (le
+numéro écrit dans `outils/publier.sh`, le même que dans `package.json` et `tauri.conf.json` : `paquet.sh` le vérifie). Ensuite,
 sur GitHub : **Actions → « Nouvelle version » → Run workflow**, en disant ce qui change (`patch` : corrections, `minor` : nouveautés, `major` : rupture).
 
 1. Le numéro suivant est calculé depuis la dernière étiquette, écrit dans `package.json` et `tauri.conf.json`, puis poussé sur `main` avec son étiquette.

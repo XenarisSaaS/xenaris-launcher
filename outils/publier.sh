@@ -102,7 +102,13 @@ main() {
 
   etape "3/5 Page de téléchargement"
   gh api "repos/$DEPOT/pages" >/dev/null 2>&1 || gh api -X POST "repos/$DEPOT/pages" -f build_type=workflow >/dev/null || arret "GitHub refuse d'ouvrir la page de téléchargement."
-  gh workflow run site.yml -R "$DEPOT" || arret "La page de téléchargement ne part pas."
+  # Sur un dépôt tout neuf, GitHub met quelques secondes à connaître les workflows qu'il vient de recevoir.
+  local essai
+  for essai in 1 2 3 4 5 6; do
+    gh workflow run site.yml -R "$DEPOT" 2>/dev/null && break
+    [[ $essai -lt 6 ]] || arret "La page de téléchargement ne part pas."
+    sleep 10
+  done
 
   etape "4/5 Version ${VERSION#v} : Windows, macOS, Android, Linux (compte une demi-heure, laisse tourner)"
   if ! publiee; then

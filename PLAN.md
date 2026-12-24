@@ -56,6 +56,7 @@ Le même moteur, avec les outils du système plutôt que de nouvelles bibliothè
   étiquette poussée par le jeton d'un workflow n'en déclenche aucun autre.
 - `application.yml` : fabrique, installe et ouvre chaque paquet, puis publie d'un coup. Aucun cache, des actions épinglées par SHA, des permissions
   données travail par travail, les secrets donnés aux seules étapes qui signent.
+- L'interface embarquée est toujours celle du commit : `tauri build` la construit lui-même (`beforeBuildCommand`), en CI comme à la main.
 
 ## Sécurité (non négociable)
 - Un fichier n'est exécuté qu'après vérification de l'empreinte `digest` (sha256) donnée par l'API GitHub, en HTTPS. Pas d'empreinte : pas d'installation.
