@@ -1,0 +1,179 @@
+//! Xenaris Launcher : installe, ouvre et met à jour les applications de Xenaris. Ici, la fenêtre et les commandes de l'interface ;
+//! ce qu'elles font est dans moteur.rs, qui ne connaît ni l'une ni les autres.
+
+/// Dans les tests seulement : un endroit où le programme peut être coupé net, comme par une panne de courant (scenarios.rs).
+macro_rules! etape {
+    ($nom:literal) => {
+        #[cfg(all(test, target_os = "linux"))]
+        crate::essais::coupure($nom);
+    };
+}
+
+mod archive;
+mod bibliotheque;
+mod coffre;
+mod commandes;
+mod contrat;
+mod docker;
+mod donnees;
+#[cfg(all(test, target_os = "linux"))]
+mod essais;
+mod fichiers;
+mod github;
+mod installation;
+mod moteur;
+mod processus;
+mod systeme;
+
+use moteur::{Dehors, Evenement, Moteur};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::{NewWindowResponse, PermissionResponse};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_updater::UpdaterExt;
+
+/// Donné par le démarrage avec le PC : rester dans la zone de notification.
+const DISCRET: &str = "--discret";
+
+/// Ramène la fenêtre devant.
+fn montrer(app: &AppHandle) {
+    if let Some(fenetre) = app.get_webview_window("principale") {
+        let _ = fenetre.show().and(fenetre.unminimize()).and(fenetre.set_focus());
+    }
+}
+
+/// La fenêtre ne montre que l'interface livrée : aucune page distante, aucune autre fenêtre, aucune permission.
+fn creer_fenetre(app: &AppHandle, visible: bool) -> tauri::Result<()> {
+    let embarquee = |url: &tauri::Url| url.scheme() == "tauri" || (cfg!(windows) && url.host_str() == Some("tauri.localhost"));
+    WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+        .visible(visible)
+        .on_navigation(embarquee)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_permission_request(|_, _| PermissionResponse::Deny)
+        .on_download(|_, _| false)
+        .build()
+        .map(drop)
+}
+
+fn creer_icone(app: &AppHandle) -> tauri::Result<()> {
+    let entree = |id, texte| MenuItem::with_id(app, id, texte, true, None::<&str>);
+    let menu = Menu::with_items(app, &[&entree("ouvrir", "Ouvrir Xenaris Launcher")?, &entree("quitter", "Quitter")?])?;
+    TrayIconBuilder::with_id("launcher")
+        .icon(app.default_window_icon().cloned().ok_or(tauri::Error::WindowNotFound)?)
+        .title("Xenaris Launcher")
+        .tooltip("Xenaris Launcher")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, evenement| if evenement.id.as_ref() == "quitter" { app.exit(0) } else { montrer(app) })
+        .on_tray_icon_event(|icone, evenement| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, .. } = evenement {
+                montrer(icone.app_handle());
+            }
+        })
+        .build(app)
+        .map(drop)
+}
+
+/// Le bureau montre-t-il les icônes ? GNOME, par exemple, non : le launcher y serait introuvable une fois sa fenêtre fermée.
+fn zone_de_notification() -> bool {
+    let question = || Command::new("busctl").args(["--user", "status", "org.kde.StatusNotifierWatcher"]).output();
+    cfg!(not(target_os = "linux")) || question().is_ok_and(|reponse| reponse.status.success())
+}
+
+/// Le launcher se met à jour à l'ouverture, avant le reste. Jamais sans clé publique dans tauri.conf.json : rien ne pourrait être vérifié.
+async fn se_mettre_a_jour(app: &AppHandle, moteur: &Moteur) -> Option<()> {
+    app.config().plugins.0.get("updater")?["pubkey"].as_str().filter(|cle| !cle.is_empty())?;
+    if !moteur.mises_a_jour_seules() {
+        return None;
+    }
+    let version = app.updater().ok()?.check().await.ok()??;
+    let paquet = version.download(|_, _| {}, || {}).await.ok()?;
+    // Une installation a commencé entre-temps : ce sera pour la prochaine ouverture.
+    if !moteur.occupe() {
+        version.install(paquet).ok()?;
+        app.restart();
+    }
+    None
+}
+
+fn creer_moteur(app: &AppHandle) -> Result<Arc<Moteur>, Box<dyn std::error::Error>> {
+    let interface = app.clone();
+    let dehors = Dehors {
+        api: github::API.parse()?,
+        coffre: Arc::new(coffre::Coffre::du_systeme()),
+        docker: docker::Docker { programme: "docker".into() },
+        navigateur: Box::new(systeme::ouvrir),
+        prevenir: Box::new(move |evenement| {
+            let _ = match evenement {
+                Evenement::Etat(etat) => interface.emit(contrat::APP_STATE, etat),
+                Evenement::Liste => interface.emit(contrat::APPS, ()),
+            };
+        }),
+        essai: Duration::from_secs(10),
+        reponse: Duration::from_secs(90),
+    };
+    // Dossier local : sous Windows, l'autre suit l'utilisateur d'un ordinateur à l'autre, applications comprises.
+    Moteur::ouvrir(app.path().app_local_data_dir()?, dehors)
+}
+
+pub fn run() {
+    // Pilote NVIDIA : sans ces deux réglages, WebKitGTK peut n'afficher qu'une fenêtre blanche. Ceux déjà posés sont gardés.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia/version").exists() {
+        for nom in ["WEBKIT_DISABLE_DMABUF_RENDERER", "__NV_DISABLE_EXPLICIT_SYNC"].into_iter().filter(|nom| std::env::var_os(nom).is_none()) {
+            // SAFETY : début du programme, aucun autre fil ne lit encore l'environnement.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- voir la ligne au-dessus
+            unsafe { std::env::set_var(nom, "1") };
+        }
+    }
+    #[allow(deprecated)] // « ring » est le chiffrement qu'utilise déjà le module de mise à jour : un seul dans le programme
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| montrer(app)))
+        .plugin(tauri_plugin_autostart::Builder::new().arg(DISCRET).build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            commandes::list,
+            commandes::refresh,
+            commandes::install,
+            commandes::update,
+            commandes::cancel,
+            commandes::open,
+            commandes::stop,
+            commandes::uninstall,
+            commandes::add,
+            commandes::remove,
+            commandes::settings,
+            commandes::save_settings,
+            commandes::save_token,
+            commandes::open_page,
+        ])
+        .setup(|app| {
+            let app = app.handle().clone();
+            let moteur = creer_moteur(&app)?;
+            app.manage(moteur.clone());
+            let icone = creer_icone(&app).is_ok(); // bureau sans zone de notification : la fenêtre suffit
+            // nosemgrep: rust.lang.security.args.args -- choisit seulement si la fenêtre se montre
+            let discret = std::env::args().any(|a| a == DISCRET) && icone && zone_de_notification();
+            creer_fenetre(&app, !discret)?;
+            tauri::async_runtime::spawn(async move {
+                se_mettre_a_jour(&app, &moteur).await;
+                moteur.boucle().await;
+            });
+            Ok(())
+        })
+        .on_window_event(|fenetre, evenement| {
+            if let WindowEvent::CloseRequested { api, .. } = evenement {
+                // Les mises à jour continuent, mais seulement s'il reste une icône pour retrouver la fenêtre.
+                if zone_de_notification() {
+                    api.prevent_close();
+                    let _ = fenetre.hide();
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Xenaris Launcher n’a pas pu démarrer");
+}

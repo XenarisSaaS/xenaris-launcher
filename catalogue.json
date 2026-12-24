@@ -1,0 +1,21 @@
+[
+  {
+    "id": "xensecure",
+    "name": "XenSecure",
+    "tagline": "L’état de sécurité de toutes tes applis, et ce qu’il faut corriger",
+    "description": "XenSecure analyse tes projets, explique leurs failles et propose des corrections. Tout tourne sur ton PC, sans Docker.",
+    "kind": "release",
+    "repo": "XenarisSaaS/XenSecure",
+    "icon": "xensecure"
+  },
+  {
+    "id": "xensecure-serveur",
+    "name": "XenSecure Serveur",
+    "tagline": "XenSecure en continu, dans Docker, ouvert depuis ton navigateur",
+    "description": "Le tableau de bord et son moteur de scan, dans deux conteneurs qui restent allumés. Il faut Docker. Désinstaller arrête les conteneurs et garde tes données : elles sont là si tu le réinstalles.",
+    "kind": "docker",
+    "repo": "XenarisSaaS/XenSecure",
+    "url": "http://localhost:3000",
+    "icon": "xensecure-serveur"
+  }
+]

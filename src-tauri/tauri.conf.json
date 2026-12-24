@@ -1,0 +1,61 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Xenaris Launcher",
+  "mainBinaryName": "xenaris-launcher",
+  "version": "0.1.0",
+  "identifier": "fr.xenaris.launcher",
+  "build": {
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "principale",
+        "create": false,
+        "title": "Xenaris Launcher",
+        "width": 1180,
+        "height": 760,
+        "minWidth": 720,
+        "minHeight": 520
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm", "appimage", "nsis"],
+    "publisher": "Xenaris",
+    "copyright": "© 2026 Xenaris",
+    "category": "Utility",
+    "shortDescription": "Installe, ouvre et met à jour les applications de Xenaris",
+    "longDescription": "Un seul endroit pour installer, ouvrir et garder à jour les applications de Xenaris, et celles que tu ajoutes par leur adresse.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "desktopTemplate": "paquets/launcher.desktop",
+        "compression": { "type": "zstd", "level": 19 }
+      },
+      "rpm": {
+        "desktopTemplate": "paquets/launcher.desktop",
+        "compression": { "type": "zstd", "level": 19 }
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["French"],
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "requireSignedVersion": true,
+      "endpoints": []
+    }
+  }
+}

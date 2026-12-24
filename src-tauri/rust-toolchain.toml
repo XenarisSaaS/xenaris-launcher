@@ -1,0 +1,5 @@
+# La version avec laquelle l'application est essayée : une nouvelle règle de clippy ne bloque pas une publication. rustup la prend tout seul.
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

@@ -1,0 +1,113 @@
+# Les paquets du launcher.
+#  - sur un tag vX.Y.Z : fabriqués, installés et ouverts pour de vrai, puis publiés dans une version GitHub ;
+#  - à la main : les mêmes, gardés trois jours, sans rien publier.
+#
+# Le launcher ne se met pas encore à jour tout seul : tauri.conf.json n'a pas de clé publique. Le jour où elle existe, il faudra aussi
+# l'adresse de latest.json dans tauri.conf.json, et le fabriquer signé ici, comme le fait XenSecure.
+name: Application
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: application-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Sur un tag : v1.4.0. Ailleurs : un numéro d'essai, que rien ne publie.
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+
+jobs:
+  paquets:
+    name: Paquets ${{ matrix.systeme }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - systeme: Linux
+            machine: ubuntu-24.04
+          - systeme: Windows
+            machine: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - name: Bibliothèques de la fenêtre
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf xvfb
+      - name: Paquets
+        run: |
+          npm run interface
+          npx tauri build --config "{\"version\":\"${VERSION#v}\"}" -- --locked
+      - name: Installé pour de vrai, il s'ouvre (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -yq ./src-tauri/target/release/bundle/deb/*.deb
+          timeout 20 xvfb-run -a xenaris-launcher || [ $? -eq 124 ]
+          # Debian 12 et Ubuntu 22.04 n'ont pas plus récent que glibc 2.35 : le launcher n'y démarrerait pas.
+          if objdump -T /usr/bin/xenaris-launcher | grep -E 'GLIBC_2\.(3[6-9]|[4-9][0-9])'; then exit 1; fi
+      - name: Installé pour de vrai, il s'ouvre (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          installateur=(./src-tauri/target/release/bundle/nsis/*-setup.exe)
+          "${installateur[0]}" //S # deux barres : git bash prendrait « /S » pour un chemin
+          "$LOCALAPPDATA/Xenaris Launcher/xenaris-launcher.exe" &
+          sleep 20
+          kill %1 # échoue si le launcher s'est déjà arrêté
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launcher-${{ matrix.systeme }}
+          path: |
+            src-tauri/target/release/bundle/*/*.deb
+            src-tauri/target/release/bundle/*/*.rpm
+            src-tauri/target/release/bundle/*/*.AppImage
+            src-tauri/target/release/bundle/*/*-setup.exe
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  publier:
+    name: Version GitHub
+    needs: paquets
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: publication
+    permissions:
+      contents: write # créer la version GitHub
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: recus
+      - name: Publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir publier
+          find recus -type f | while read -r fichier; do
+            nom=$(basename "$fichier")
+            mv "$fichier" "publier/${nom// /-}"
+          done
+          (cd publier && sha256sum -- * > SHA256SUMS)
+          # En brouillon jusqu'au dernier fichier : personne ne doit voir une version à moitié remplie.
+          gh release create "$VERSION" publier/* --draft --verify-tag --generate-notes --title "Xenaris Launcher ${VERSION#v}"
+          gh release edit "$VERSION" --draft=false

@@ -1,0 +1,17 @@
+{
+  "name": "@xenaris/launcher",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "interface": "npm ci --prefix ui && npm run build --prefix ui",
+    "dev": "npm run interface && tauri dev --no-dev-server",
+    "build": "npm run interface && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}
