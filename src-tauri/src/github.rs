@@ -450,8 +450,9 @@ const WORKFLOW: &str = ".github/workflows/xenaris.yml";
 /// d'autre, même si l'interface le demandait : ni un autre fichier, ni une autre branche, ni une étiquette, ni les réglages d'un dépôt.
 fn permis(methode: &str, chemin: &str, corps: Option<&Value>, catalogue: Option<&str>) -> bool {
     let simple = chemin.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./?=&%,:".contains(&c));
-    let (route, _) = chemin.split_once('?').unwrap_or((chemin, ""));
-    if !simple || route.split('/').any(|m| m.is_empty() || m == "." || m == ".." || m.to_ascii_lowercase().contains("%2")) {
+    let (route, question) = chemin.split_once('?').map_or((chemin, false), |(route, _)| (route, true));
+    // Une écriture dit tout dans son corps, que les règles plus bas relisent : « ?branch=… » y échapperait.
+    if !simple || (question && methode != "GET") || route.split('/').any(|m| m.is_empty() || m == "." || m == ".." || m.to_ascii_lowercase().contains("%2")) {
         return false;
     }
     let champ = |nom: &str| corps.and_then(|c| c[nom].as_str()).unwrap_or_default();
@@ -503,6 +504,10 @@ mod tests {
             ("PUT", "repos/a/b/pulls/1/merge", rien()),
             ("PUT", "repos/a/b/contents/catalogue.json", rien()),
             ("PUT", "repos/a/launcher/contents/catalogue.json", json!({ "branch": "autre" })),
+            ("PUT", "repos/a/launcher/contents/catalogue.json?branch=autre", json!({ "content": "", "sha": "1" })),
+            ("PUT", "repos/a/b/contents/.github/workflows/xenaris.yml?branch=main", json!({ "branch": BRANCHE })),
+            ("POST", "repos/a/b/git/refs?ref=refs/heads/main", json!({ "ref": "refs/heads/xenaris/publication" })),
+            ("POST", "repos/a/b/pulls?head=pirate:main", json!({ "head": BRANCHE })),
             ("PUT", "repos/a/launcher/contents/src-tauri/src/lib.rs", rien()),
             ("PUT", "repos/a/b/contents/.github/workflows/xenaris.yml", rien()),
             ("PUT", "repos/a/b/contents/.github/workflows/ci.yml", json!({ "branch": BRANCHE })),
