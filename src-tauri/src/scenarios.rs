@@ -628,7 +628,7 @@ fn reponses_de_github_traduites() {
         ("403 Forbidden", limite, "{}", "Réessaie dans 10 min"),
         ("429 Too Many Requests", "Retry-After: 61\r\n".into(), "{}", "Réessaie dans 2 min"),
         ("403 Forbidden", "X-RateLimit-Remaining: 40\r\n".into(), "{}", "Connecte-toi"),
-        ("404 Not Found", String::new(), "{}", "personnes invitées, ou introuvable"),
+        ("404 Not Found", String::new(), "{}", "réservée aux invités"),
         ("500 Internal Server Error", String::new(), "{}", "de travers"),
         ("200 OK", String::new(), "<html>portail wifi</html>", "de travers"),
         ("302 Found", "Location: file:///etc/passwd\r\n".into(), "", "de travers"),
@@ -672,7 +672,7 @@ fn ajouter_et_retirer() {
     let monde = Monde::new();
     monde.publier("v1.0.0", BONNE);
     let moteur = monde.moteur();
-    assert!(block_on(moteur.ajouter("https://github.com/inconnu/projet")).unwrap_err().contains("introuvable"));
+    assert!(block_on(moteur.ajouter("https://github.com/inconnu/projet")).unwrap_err().contains("Introuvable"));
     assert!(block_on(moteur.ajouter("javascript:alert(1)")).is_err());
     assert!(block_on(moteur.ajouter("https://github.com/XenarisSaaS/XenSecure")).unwrap_err().contains("déjà"));
     let site = block_on(moteur.ajouter("http://192.168.1.10:8123/accueil")).unwrap();

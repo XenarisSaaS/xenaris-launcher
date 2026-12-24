@@ -194,7 +194,7 @@ export function demo(): Bridge {
       const [owner, name] = url.pathname.split('/').filter(Boolean);
       const github = url.hostname === 'github.com';
       if (github && !name) throw new Error('Il manque le nom du projet : github.com/nom/projet.');
-      if (github && /prive|private/i.test(name ?? '')) throw new Error('Réservée aux personnes invitées, ou introuvable. Connecte-toi à GitHub dans les réglages, avec un compte qui y a accès.');
+      if (github && /prive|private/i.test(name ?? '')) throw new Error('Introuvable, ou réservée aux invités. Connecte-toi avec GitHub dans les réglages.');
       const repo = github ? `${owner}/${name}` : undefined;
       const id = (repo ?? url.host).toLowerCase().replaceAll(/[^a-z0-9]+/g, '-');
       if (apps.some((a) => a.info.id === id || (repo && a.info.repo?.toLowerCase() === repo.toLowerCase()))) throw new Error('Cette application est déjà dans ta bibliothèque.');

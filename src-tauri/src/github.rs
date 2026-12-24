@@ -103,16 +103,12 @@ impl From<Erreur> for Problem {
     fn from(erreur: Erreur) -> Self {
         match erreur {
             Erreur::HorsLigne(detail) => Self::avec("GitHub est injoignable. Vérifie ta connexion à Internet, puis réessaie.", detail),
-            Erreur::Introuvable { jeton: false } => {
-                Self::dire("Réservée aux personnes invitées, ou introuvable. Connecte-toi à GitHub dans les réglages, avec un compte qui y a accès.")
-            }
-            Erreur::Introuvable { jeton: true } => {
-                Self::dire("Ton compte GitHub n’y a pas accès, ou l’adresse n’existe plus. Demande une invitation à son auteur.")
-            }
+            Erreur::Introuvable { jeton: false } => Self::dire("Introuvable, ou réservée aux invités. Connecte-toi avec GitHub dans les réglages."),
+            Erreur::Introuvable { jeton: true } => Self::dire("Introuvable, ou ton compte GitHub n’y est pas invité. Demande à son auteur."),
             Erreur::SansVersion => Self::dire("Aucune version n’est encore publiée. Il n’y a rien à installer pour l’instant."),
             Erreur::JetonRefuse => Self::dire("GitHub t’a déconnecté. Reconnecte-toi dans les réglages."),
             Erreur::Limite(minutes) => {
-                Self::dire(format!("GitHub limite le nombre de demandes. Réessaie dans {minutes} min, ou connecte-toi à GitHub dans les réglages."))
+                Self::dire(format!("GitHub limite le nombre de demandes. Réessaie dans {minutes} min, ou connecte-toi avec GitHub dans les réglages."))
             }
             Erreur::Reponse(detail) => Self::avec("GitHub a répondu de travers. Réessaie dans quelques minutes.", detail),
         }

@@ -17,6 +17,8 @@ export function LibraryPage({ onAdd }: { onAdd: () => void }) {
   const apps = useLaunched((s) => s.library.apps);
   const broken = useLaunched((s) => s.broken);
   const refresh = useLaunched((s) => s.refresh);
+  // Sans compte, une application privée ne montre aucune version : le dire une fois, avec le bouton qui règle tout.
+  const guest = useLaunched((s) => Boolean(s.settings && !s.settings.account && s.library.apps?.some(({ info, state }) => info.repo && state.problem && !state.latest)));
   const installed = apps?.filter(({ state }) => state.installed) ?? [];
   // Rien d'installé, rien d'ajouté : c'est la première fois.
   const first = apps !== undefined && apps.length > 0 && installed.length === 0 && !apps.some(({ info }) => info.added);
@@ -63,6 +65,15 @@ export function LibraryPage({ onAdd }: { onAdd: () => void }) {
           </>
         )}
       </p>
+
+      {guest && (
+        <aside className="card mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
+          <p className="max-w-[56ch] text-[15px] leading-snug text-pretty">Certaines applications sont réservées aux invités.</p>
+          <a href={link.settings} className={buttonClass('primary', 'h-11 px-5 text-[15px]')}>
+            Se connecter avec GitHub
+          </a>
+        </aside>
+      )}
 
       <div className="mt-8">
         {broken ? (
