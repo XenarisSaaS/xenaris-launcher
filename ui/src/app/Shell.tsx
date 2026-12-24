@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AddDialog } from '../pages/AddDialog.tsx';
 import { AdminPage } from '../pages/AdminPage.tsx';
 import { AppPage } from '../pages/AppPage.tsx';
@@ -6,7 +6,7 @@ import { LibraryPage } from '../pages/LibraryPage.tsx';
 import { SettingsPage } from '../pages/SettingsPage.tsx';
 import { Logo } from '../ui/icons.tsx';
 import { useLaunched, useLauncher } from './launcher.ts';
-import { link, parseRoute, useHash } from './route.ts';
+import { calmTransitions, link, parseRoute, useHash } from './route.ts';
 import { Sidebar } from './Sidebar.tsx';
 
 /** La fenêtre : la barre à gauche (ou derrière un bouton quand la place manque), la page à droite. */
@@ -21,8 +21,9 @@ export function Shell() {
   const opener = useRef<HTMLButtonElement>(null);
 
   // Nouvelle page : on repart du haut, et le lecteur d'écran lit son titre. Rien au premier affichage.
+  // Avant l'image suivante : la transition entre deux pages (route.ts) photographie la nouvelle déjà remontée.
   const shown = useRef(hash);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (shown.current === hash) return;
     const left = parseRoute(shown.current);
     shown.current = hash;
@@ -34,6 +35,7 @@ export function Shell() {
   }, [hash, launcher]);
 
   useEffect(() => {
+    calmTransitions(menu);
     if (!menu) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false);
     document.addEventListener('keydown', onKey);

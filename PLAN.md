@@ -76,6 +76,15 @@ lui-même, qui se met à jour d'ici. Cacher la page Administration n'est qu'un c
   renouvelé seul), sinon un jeton à coller.
 - L'ajout automatique se fait depuis le launcher de l'administrateur : il faudrait sinon laisser un jeton d'écriture sur un serveur.
 
+## Ouverture et mouvements
+- **Ouverture** (une fois par lancement, moins de 1,2 s) : `ui/index.html` pose le fond du thème et le logo avant tout JavaScript (`ui/public/ouverture.css`
+  et `ouverture.js`) ; les trois éclats du X s'assemblent en CSS, puis `ui/src/app/opening.ts` fait voler le rond jusqu'au logo de la barre pendant que
+  l'écran s'efface. Elle ne retient ni clic ni touche, et n'attend que la fin de son propre assemblage. Mouvement réduit : un fondu.
+- **Android 12 et plus** : l'écran de démarrage du système joue le même assemblage (`android/res/drawable/ouverture.xml`, `values-v31`), reste jusqu'à la
+  première image de la page (`Accueil.java`), et la page reprend le logo au même endroit (`Pont.ouverture`).
+- **Ailleurs** : que des transformations et de l'opacité. Affiche qui s'approche à « Ouvrir », reflet et battement du bouton en fin d'installation
+  (`ui/src/ui/effects.ts`), cartes qui répondent au pointeur, pages qui se relaient par View Transitions quand le moteur les connaît (`app/route.ts`).
+
 ## Hors de cette version (à dire, pas à faire)
 Boutique, paiement, chat, et les iPhone : Apple n'y laisse installer que ce qui vient de l'App Store. La signature d'Apple et la notarisation du
 launcher pour macOS : il faut un compte Apple Developer ; les secrets sont prévus dans `application.yml`, sautés tant qu'ils manquent.

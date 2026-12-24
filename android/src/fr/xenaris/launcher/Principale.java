@@ -46,6 +46,12 @@ public final class Principale extends Activity {
     private WebView page;
     private Pont pont;
     private boolean devant;
+    /** L'écran de démarrage du système, là où il existe (Android 12 et plus) et quand il vient d'être montré. */
+    private Accueil accueil;
+    /** Écran recréé (thème, langue) : l'ouverture a déjà été jouée depuis le lancement. */
+    private boolean recree;
+    /** De combien la page descend son logo pour qu'il soit au milieu de l'écran, comme celui du système. En pixels de la page. */
+    private volatile float decalage;
     /** Questions d'Android arrivées pendant que le launcher n'était pas devant : il refuserait de les montrer. */
     private final Deque<Intent> questions = new ArrayDeque<>();
 
@@ -57,6 +63,10 @@ public final class Principale extends Activity {
         if (!isTaskRoot() && Intent.ACTION_MAIN.equals(getIntent().getAction())) {
             finish();
             return;
+        }
+        recree = etat != null;
+        if (Build.VERSION.SDK_INT >= 31 && !recree) {
+            accueil = new Accueil(this);
         }
         int fond = getColor(R.color.fond);
         page = new WebView(this);
@@ -72,6 +82,13 @@ public final class Principale extends Activity {
                 return WindowInsets.CONSUMED;
             });
         }
+        // Le logo du système est au milieu de l'écran entier ; la page, elle, s'arrête aux barres.
+        cadre.addOnLayoutChangeListener((vue, gauche, haut, droite, bas, g, h, d, b) -> {
+            int[] coin = new int[2];
+            page.getLocationInWindow(coin);
+            float milieu = getWindow().getDecorView().getHeight() / 2f;
+            decalage = (milieu - (coin[1] + page.getHeight() / 2f)) / getResources().getDisplayMetrics().density;
+        });
         setContentView(cadre);
 
         WebView.setWebContentsDebuggingEnabled(false);
@@ -88,6 +105,17 @@ public final class Principale extends Activity {
         if (etat == null || page.restoreState(etat) == null) {
             page.loadUrl("https://" + HOTE + "/");
         }
+    }
+
+    /**
+     * Pour l'ouverture de la page (ui/public/ouverture.js) : vide, pas d'écran de démarrage du système, elle se joue en entier ;
+     * un nombre, le système a montré le logo et la page le reprend, décalé d'autant ; « deja », elle a été jouée depuis le lancement.
+     */
+    String ouverture() {
+        if (recree) {
+            return "deja";
+        }
+        return accueil == null ? "" : String.valueOf(decalage);
     }
 
     /** Montre une question d'Android, maintenant ou au retour de l'utilisateur. */
@@ -179,6 +207,13 @@ public final class Principale extends Activity {
                 return new WebResourceResponse(type, "utf-8", 200, "OK", entetes, getAssets().open("interface" + chemin));
             } catch (IOException e) {
                 return refus(404, "Not Found");
+            }
+        }
+
+        @Override
+        public void onPageCommitVisible(WebView vue, String adresse) {
+            if (accueil != null) {
+                accueil.pagePrete();
             }
         }
 

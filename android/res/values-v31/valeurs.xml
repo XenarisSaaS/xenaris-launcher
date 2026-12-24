@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12 et plus montre un écran de démarrage avant la première image de l'application. Le nôtre est le début de
+  l'ouverture de l'interface (ui/public/ouverture.css) : même fond, même rond de 160 dp au milieu, mêmes éclats qui
+  s'assemblent. La page reprend ensuite le logo là où le système le laisse (Accueil.java).
+  Avant Android 12 : le fond du thème, puis l'ouverture entière dans la page.
+-->
+<resources>
+    <style name="Launcher" parent="@style/Barres">
+        <item name="android:navigationBarColor">@color/fond</item>
+        <item name="android:windowLightNavigationBar">@bool/clair</item>
+        <item name="android:windowSplashScreenBackground">@color/fond</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ouverture</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ouverture_disque</item>
+        <item name="android:windowSplashScreenAnimationDuration">560</item>
+    </style>
+</resources>

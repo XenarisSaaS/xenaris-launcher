@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Le logo de l'écran de démarrage (Android 12 et plus), animé comme dans la page (ui/public/ouverture.css) : les trois éclats du X
+  arrivent chacun par sa diagonale et s'emboîtent ; mêmes départs, mêmes délais (0, 70, 120 ms), 440 ms chacun.
+  Le système dessine cette image sur 240 dp et n'en montre qu'un rond de 160 dp, peint en « ouverture_disque » : sur 108, le rond
+  visible fait 72, et le X en occupe 56 %, comme le logo de la barre (40,32 de large, donc une échelle de 0,4032).
+-->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:scaleX="0.4032" android:scaleY="0.4032" android:translateX="33.84" android:translateY="33.84">
+                <group android:name="principal" android:translateX="-46" android:translateY="-52">
+                    <path android:fillColor="@color/ouverture_marque" android:pathData="M0 10.5L33.6 49.1H41.9L56.2 66.2L53.4 71.2L68.7 89.6H100L31.1 10.5Z" />
+                </group>
+                <group android:name="gauche" android:translateX="-44" android:translateY="52">
+                    <path android:fillColor="@color/ouverture_marque" android:pathData="M49.9 67L38.5 53.4H30.4L0 89.6H30.4Z" />
+                </group>
+                <group android:name="droite" android:translateX="44" android:translateY="-50">
+                    <path android:fillColor="@color/ouverture_marque" android:pathData="M100 10.5H69L53.1 27.9L68.9 45.9Z" />
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="principal">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="440"
+                    android:interpolator="@interpolator/ressort"
+                    android:propertyName="translateX"
+                    android:valueFrom="-46"
+                    android:valueTo="0"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="440"
+                    android:interpolator="@interpolator/ressort"
+                    android:propertyName="translateY"
+                    android:valueFrom="-52"
+                    android:valueTo="0"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="gauche">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="440"
+                    android:startOffset="70"
+                    android:interpolator="@interpolator/ressort"
+                    android:propertyName="translateX"
+                    android:valueFrom="-44"
+                    android:valueTo="0"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="440"
+                    android:startOffset="70"
+                    android:interpolator="@interpolator/ressort"
+                    android:propertyName="translateY"
+                    android:valueFrom="52"
+                    android:valueTo="0"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="droite">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="440"
+                    android:startOffset="120"
+                    android:interpolator="@interpolator/ressort"
+                    android:propertyName="translateX"
+                    android:valueFrom="44"
+                    android:valueTo="0"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="440"
+                    android:startOffset="120"
+                    android:interpolator="@interpolator/ressort"
+                    android:propertyName="translateY"
+                    android:valueFrom="-50"
+                    android:valueTo="0"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

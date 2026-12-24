@@ -78,6 +78,12 @@ final class Pont {
 
     // ---------------------------------------------------------------- Ce que la page appelle
 
+    /** Lu avant la première image de la page : voir Principale.ouverture. */
+    @JavascriptInterface
+    public String ouverture() {
+        return ecran.ouverture();
+    }
+
     @JavascriptInterface
     public String infos() throws JSONException {
         return objet("depot", ecran.getString(R.string.depot), "paquet", ecran.getPackageName(), "version", version, "abis", new JSONArray(Build.SUPPORTED_ABIS)).toString();

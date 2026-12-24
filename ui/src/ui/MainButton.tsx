@@ -1,9 +1,10 @@
-import type { CSSProperties, Ref } from 'react';
+import { useRef, type CSSProperties, type Ref } from 'react';
 import type { App } from '../contrat.ts';
 import { useLaunched, useLauncher } from '../app/launcher.ts';
 import { mainButton, progressOf } from '../lib/action.ts';
 import { buttonClass } from '../lib/classes.ts';
 import { amount } from '../lib/format.ts';
+import { useAppEffects, usePop } from './effects.ts';
 
 /**
  * LE bouton d'une application. C'est toujours le même élément, d'Installer à Ouvrir : il garde le focus et sa place,
@@ -18,12 +19,14 @@ export function MainButton({ app, small = false, className = '', ref }: { app: A
   const running = !working && !gesture;
   const done = sent ? undefined : progressOf(app.state);
   const { progress } = app.state;
+  const frame = useRef<HTMLSpanElement>(null);
+  usePop(frame, useAppEffects(app).finished);
 
   const size = small ? 'h-9 min-w-30 px-4 text-[14px] pointer-coarse:h-11' : 'h-14 w-full px-5 text-[16px] sm:px-7 sm:text-[17px]';
   const percent = done === undefined ? '' : `${done}\u00a0%`;
 
   return (
-    <span className={`relative flex ${className}`}>
+    <span ref={frame} className={`relative flex ${className}`}>
       <button
         ref={ref}
         type="button"

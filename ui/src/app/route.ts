@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 
 export type Route = { page: 'library' } | { page: 'settings' } | { page: 'admin' } | { page: 'app'; id: string };
 
@@ -22,9 +23,31 @@ export function parseRoute(hash: string): Route {
   }
 }
 
+let calm = false;
+/** Le tiroir du menu se referme en changeant de page : il a son propre mouvement, la page change alors d'un coup. */
+export const calmTransitions = (on: boolean) => void (calm = on);
+
+/**
+ * La page change dans une transition du navigateur (View Transitions) quand il sait le faire : l'ancienne s'efface, la nouvelle
+ * arrive (index.css). Sinon, ou si l'utilisateur a demandé moins de mouvement, elle change d'un coup, comme avant.
+ * La transition ne retient rien : la nouvelle page est déjà là, cliquable, pendant qu'elle se joue.
+ */
+export function withTransition(update: () => void) {
+  const still = calm || matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('opening');
+  if (still || typeof document.startViewTransition !== 'function') return update();
+  try {
+    const transition = document.startViewTransition(() => flushSync(update));
+    // Une transition coupée par la suivante n'est pas une erreur.
+    for (const step of [transition.ready, transition.finished, transition.updateCallbackDone]) step.catch(() => {});
+  } catch {
+    update();
+  }
+}
+
 const subscribe = (changed: () => void) => {
-  window.addEventListener('hashchange', changed);
-  return () => window.removeEventListener('hashchange', changed);
+  const moved = () => withTransition(changed);
+  window.addEventListener('hashchange', moved);
+  return () => window.removeEventListener('hashchange', moved);
 };
 
 export const useHash = () => useSyncExternalStore(subscribe, () => location.hash);
