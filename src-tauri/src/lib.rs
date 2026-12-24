@@ -28,6 +28,7 @@ mod systeme;
 use moteur::{Dehors, Evenement, Moteur, soi};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
@@ -44,17 +45,39 @@ fn montrer(app: &AppHandle) {
     }
 }
 
+/// La première page a été montrée, ou le délai de secours est passé.
+static PREMIERE_PAGE: AtomicBool = AtomicBool::new(false);
+
 /// La fenêtre ne montre que l'interface livrée : aucune page distante, aucune autre fenêtre, aucune permission.
 fn creer_fenetre(app: &AppHandle, visible: bool) -> tauri::Result<()> {
     let embarquee = |url: &tauri::Url| url.scheme() == "tauri" || (cfg!(windows) && url.host_str() == Some("tauri.localhost"));
-    WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-        .visible(visible)
+    // Cachée jusqu'à sa première page : jamais de rectangle vide à l'écran, l'ouverture animée commence sur une fenêtre pleine.
+    let fenetre = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+        .visible(false)
         .on_navigation(embarquee)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, _| false)
-        .build()
-        .map(drop)
+        .on_page_load(move |fenetre, page| {
+            if visible && page.event() == tauri::webview::PageLoadEvent::Finished && !PREMIERE_PAGE.swap(true, Ordering::Relaxed) {
+                let _ = fenetre.show();
+            }
+        })
+        .build()?;
+    // Le fond de la config est celui du thème clair.
+    if fenetre.theme().is_ok_and(|theme| theme == tauri::Theme::Dark) {
+        let _ = fenetre.set_background_color(Some(tauri::window::Color(0, 0, 0, 255)));
+    }
+    if visible {
+        // Une page qui tarde ne doit pas laisser le launcher invisible.
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if !PREMIERE_PAGE.swap(true, Ordering::Relaxed) {
+                let _ = fenetre.show();
+            }
+        });
+    }
+    Ok(())
 }
 
 fn creer_icone(app: &AppHandle) -> tauri::Result<()> {
