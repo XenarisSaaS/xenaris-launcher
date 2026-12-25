@@ -22,11 +22,18 @@ const until = async (ok: () => unknown, what = 'la suite') => {
 interface Apk { paquet: string; code: number; version: string }
 const APP = 'fr.exemple.bidule';
 
+/** Le calme revenu : plus rien en cours sur ces téléphones. Un délai fixe serait trop court là où l'horloge avance par pas de 15 ms (Windows). */
+const calm = async (...phones: Phone[]) => {
+  for (let still = 0; still < 3; await tick()) still = phones.some((p) => p.running.size) ? 0 : still + 1;
+};
+
 function phone(options: { android?: number; catalogue?: object | null; token?: string } = {}) {
   /** « propriétaire/dépôt » → ses fichiers, avec ce que contient chaque APK */
   const releases = new Map<string, { tag: string; files: { name: string; digest?: string | null; apk?: Apk }[] }>();
   const packages = new Map<string, Paquet>();
   const received = new Map<number, Apk>();
+  /** Les demandes auxquelles le téléphone n'a pas encore répondu */
+  const running = new Set<unknown>();
   const calls: string[] = [];
   let clock = Date.parse('2026-12-24T08:00:00Z');
   let notify: (event: 'retour' | 'depart') => void = () => {};
@@ -154,9 +161,24 @@ function phone(options: { android?: number; catalogue?: object | null; token?: s
     navigateur: async ({ adresse }) => void calls.push(`navigateur ${adresse}`),
     paquets: async ({ noms }) => noms.flatMap((nom) => packages.get(nom) ?? []),
   };
+  const watched = new Proxy(natif, {
+    get: (target, name) => {
+      const value: unknown = Reflect.get(target, name);
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]) => {
+        const answer: unknown = value(...args);
+        if (answer instanceof Promise) {
+          running.add(answer);
+          const end = () => void running.delete(answer);
+          answer.then(end, end);
+        }
+        return answer;
+      };
+    },
+  });
   p.install({ paquet: natif.paquet, code: 1, version: '1.0.0' });
   /** Le téléphone ne garde aucun fichier reçu : tout est installé ou jeté. */
-  return { ...p, natif, received, set: (patch: Partial<typeof p>) => void Object.assign(p, patch), token: () => p.token };
+  return { ...p, natif: watched, received, running, set: (patch: Partial<typeof p>) => void Object.assign(p, patch), token: () => p.token };
 }
 type Phone = ReturnType<typeof phone>;
 
@@ -280,8 +302,9 @@ test('chaque refus a sa phrase', async () => {
   const { info: { id } } = await l.call('add', { address: 'github.com/exemple/bidule' });
   const attempt = async () => {
     await l.call('install', { id });
-    await until(() => l.states.at(-1)?.problem, 'un problème');
-    return l.states.at(-1)!.problem!.message;
+    const latest = () => l.states.findLast((s) => s.id === id)?.problem; // d'autres applications parlent au même moment
+    await until(latest, 'un problème');
+    return latest()!.message;
   };
   p.set({ allowed: false });
   assert.match(await attempt(), /autorise Xenaris Launcher à installer des applications/);
@@ -308,8 +331,9 @@ test('une application pour un autre système, sans version, ou réservée aux in
   const { info, state } = await l.call('add', { address: 'github.com/exemple/ordinateur' });
   assert.equal(state.status, 'unavailable');
   await l.call('install', { id: info.id });
-  await until(() => l.states.at(-1)?.problem);
-  assert.match(l.states.at(-1)!.problem!.message, /La version 1 de ordinateur n’est pas disponible sur ce système/);
+  const latest = () => l.states.findLast((s) => s.id === info.id)?.problem;
+  await until(latest);
+  assert.match(latest()!.message, /La version 1 de ordinateur n’est pas disponible sur ce système/);
   await assert.rejects(l.call('add', { address: 'github.com/exemple/prive' }), /^Error: Introuvable, ou réservée aux invités\. Connecte-toi avec GitHub dans les réglages\.$/);
   await assert.rejects(l.call('add', { address: 'github.com/exemple/ordinateur' }), /déjà dans la bibliothèque/);
   await assert.rejects(l.call('add', { address: 'bonjour' }), /pas reconnue/);
@@ -360,7 +384,7 @@ test('mise à jour seule : en silence, une fois par version, jamais sur une conn
   p.releases.set('exemple/bidule', bidule('v1.3.0', 4));
   assert.equal((await l.call('save_settings', { autoUpdate: false })).autoUpdate, false);
   await l.call('refresh');
-  await tick(5);
+  await calm(p);
   assert.equal((await l.state(id))?.installed?.version, '1.2.0');
   assert.equal((await (await open(p)).call('settings')).autoUpdate, false, 'retenu');
 });
@@ -369,7 +393,7 @@ test('avant Android 12, une mise à jour attend qu’on la demande', async () =>
   const { p, l, id } = await withBidule({ android: 30 });
   p.releases.set('exemple/bidule', bidule('v1.1.0', 2));
   await l.call('refresh');
-  await tick(5);
+  await calm(p);
   const state = (await l.state(id))!;
   assert.deepEqual([state.updatable, state.installed?.version, state.problem], [true, '1.0.0', undefined]);
 });
@@ -413,7 +437,7 @@ test('le launcher se remplace quand il n’est plus à l’écran, une seule foi
   assert.equal(p.calls.at(-1), 'installer fr.xenaris.launcher v1.1.0 en silence');
   p.event('depart');
   await open(p); // même version : plus essayée
-  await tick(20);
+  await calm(p);
   assert.equal(p.calls.filter((c) => c === `télécharger ${DEPOT}`).length, 1);
 
   // Avant Android 12, il faut demander : une fois, à l'ouverture. Et jamais vers une version plus ancienne.
@@ -423,9 +447,9 @@ test('le launcher se remplace quand il n’est plus à l’écran, une seule foi
     old.set({ answer: 'refuse' });
     old.releases.set(DEPOT, self(tag));
     await open(old);
-    await tick(30);
+    await calm(old);
     await open(old);
-    await tick(30);
+    await calm(old);
     assert.equal(old.calls.filter((c) => c === `installer fr.xenaris.launcher ${tag}`).length, times, tag);
   }
 });
@@ -434,13 +458,13 @@ test('au retour, on ne cherche qu’une fois par demi-heure ; hors ligne, on ré
   const p = phone();
   p.set({ online: false });
   await open(p);
-  await tick(10);
+  await calm(p);
   const asked = () => p.calls.filter((c) => c.endsWith('/contents/catalogue.json')).length;
   assert.equal(asked(), 1);
   p.set({ online: true });
   for (let i = 0; i < 3; i++) {
     p.event('retour');
-    await tick(20);
+    await calm(p);
   }
   assert.equal(asked(), 2);
 });
@@ -468,7 +492,7 @@ test('connexion par code : lente, coupée, puis faite', async () => {
   const p = phone({ catalogue: CODE });
   const l = await open(p);
   await l.call('reload_catalogue');
-  await tick(10);
+  await calm(p);
   mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const step = async (ms: number) => {
     for (let i = 0; i < 40; i++) {

@@ -200,6 +200,11 @@ pub fn fini(moteur: &Moteur, id: &str) -> AppState {
     etat(moteur, id)
 }
 
+/// Le programme s'est arrêté aussitôt ouvert : l'explication est là, et le launcher a constaté sa fin (l'une arrive juste avant l'autre).
+fn panne(moteur: &Moteur) {
+    attendre(|| matches!(etat(moteur, APP), AppState { problem: Some(_), status: Status::Ready, .. }));
+}
+
 fn version(moteur: &Moteur) -> Option<String> {
     etat(moteur, APP).installed.map(|i| i.version)
 }
@@ -315,7 +320,7 @@ fn mise_a_jour_retour_arriere_puis_reparation() {
     assert_eq!(fini(&moteur, APP).installed.unwrap().version, "2.0.0");
     assert_eq!(monde.versions_sur_le_disque(), ["v1.0.0", "v2.0.0"]);
     block_on(moteur.lancer(APP)).unwrap();
-    attendre(|| etat(&moteur, APP).problem.is_some());
+    panne(&moteur);
     let revenu = etat(&moteur, APP);
     let probleme = revenu.problem.unwrap();
     assert!(probleme.message.contains("2.0.0") && probleme.message.contains("1.0.0 a été remise"), "{probleme:?}");
@@ -338,7 +343,7 @@ fn mise_a_jour_retour_arriere_puis_reparation() {
     let essai = fini(&moteur, APP);
     assert_eq!((essai.installed.unwrap().version.as_str(), essai.problem), ("2.0.0", None));
     block_on(moteur.lancer(APP)).unwrap();
-    attendre(|| etat(&moteur, APP).problem.is_some());
+    panne(&moteur);
     assert_eq!((version(&moteur).as_deref(), etat(&moteur, APP).updatable), (Some("1.0.0"), false));
 
     // La 3 marche : prise toute seule, et la 1 part quand la 3 a démarré.
@@ -363,7 +368,7 @@ fn le_secours_est_une_version_qui_a_marche() {
     }
     assert_eq!(monde.versions_sur_le_disque(), ["v1.0.0", "v3.0.0"]);
     block_on(moteur.lancer(APP)).unwrap();
-    attendre(|| etat(&moteur, APP).problem.is_some());
+    panne(&moteur);
     assert_eq!(version(&moteur).as_deref(), Some("1.0.0"));
 }
 
@@ -436,7 +441,7 @@ fn fins_rapides() {
     moteur.installer(APP).unwrap();
     fini(&moteur, APP);
     block_on(moteur.lancer(APP)).unwrap();
-    attendre(|| etat(&moteur, APP).problem.is_some());
+    panne(&moteur);
     assert!(etat(&moteur, APP).problem.unwrap().message.contains("aussitôt ouverte"));
     assert_eq!((etat(&moteur, APP).status, version(&moteur).as_deref()), (Status::Ready, Some("1.0.0")));
 

@@ -11,8 +11,8 @@ set -euo pipefail
 DEPOT=${DEPOT:-XenarisSaaS/xenaris-launcher}
 VERSION=v0.2.0
 DOSSIER=${DOSSIER:-$HOME/Documents/xenaris-launcher}
-JOURNAL=$HOME/Documents/xenaris-launcher-journal.txt
 MOI=$(readlink -f "$0")
+JOURNAL=$(dirname "$MOI")/xenaris-launcher-journal.txt
 
 export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=3
 export GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='!gh auth git-credential'

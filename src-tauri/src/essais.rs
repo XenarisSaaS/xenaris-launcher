@@ -28,11 +28,12 @@ pub fn attendre(mut condition: impl FnMut() -> bool) {
     }
 }
 
-/// Un programme exécutable : un script de quelques lignes.
+/// Un programme exécutable : un script de quelques lignes. Écrit par un autre programme : ouvert ici, un essai voisin qui lance le sien au
+/// même instant le tiendrait encore ouvert, et Linux refuserait de l'exécuter (« Text file busy »).
 pub fn script(dossier: &Path, nom: &str, corps: &str) -> PathBuf {
     let chemin = dossier.join(nom);
-    std::fs::write(&chemin, format!("#!/bin/sh\n{corps}\n")).unwrap();
-    std::fs::set_permissions(&chemin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let ecrire = r#"printf '#!/bin/sh\n%s\n' "$1" >"$0" && chmod 755 "$0""#;
+    assert!(std::process::Command::new("/bin/sh").args(["-c", ecrire]).arg(&chemin).arg(corps).status().unwrap().success());
     chemin
 }
 

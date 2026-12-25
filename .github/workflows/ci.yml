@@ -85,7 +85,8 @@ jobs:
       - run: npm ci --prefix ui
       # La plateforme et les outils avec lesquels l'APK est essayé (android/construire.sh les préfère aux plus récents).
       - name: SDK Android 36
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+        # « yes » arrive par une redirection : dans un tuyau, sa fin brutale compterait comme un échec de l'étape.
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null < <(yes 2>/dev/null)'
       # Les essais de la coquille Java, puis un APK signé avec une clé d'essai. Le SDK Android et Java sont déjà sur la machine.
       - run: npm run verifier:android
 
