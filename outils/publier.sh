@@ -14,8 +14,10 @@ DOSSIER=${DOSSIER:-$HOME/Documents/xenaris-launcher}
 JOURNAL=$HOME/Documents/xenaris-launcher-journal.txt
 MOI=$(readlink -f "$0")
 
-export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
+export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=3
 export GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='!gh auth git-credential'
+# Un git réglé pour tout signer ouvrirait un éditeur ou demanderait une phrase secrète en pleine publication.
+export GIT_CONFIG_KEY_1=tag.gpgSign GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=commit.gpgSign GIT_CONFIG_VALUE_2=false
 
 etape() { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 
