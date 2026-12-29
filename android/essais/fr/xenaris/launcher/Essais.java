@@ -18,6 +18,7 @@ import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 /** Les règles et le réseau de la coquille, essayés sur un ordinateur contre un faux GitHub. Lancé par android/essais.sh. */
 final class Essais {
@@ -414,6 +415,17 @@ final class Essais {
             panne("annule", () -> reseau(s, new Memoire()).telecharger("a/b", 1, APK.length, empreinte(APK), cible, n -> {}, arret));
             vrai(System.nanoTime() - debut < 5_000_000_000L, "tout de suite");
             vrai(!cible.exists(), "effacé");
+
+            // À n'importe quel instant, même pendant que la connexion s'ouvre : toujours « annulé », jamais une erreur de Java.
+            for (int i = 0; i < 60; i++) {
+                Reseau.Arret autre = new Reseau.Arret();
+                long attente = i * 100_000L;
+                new Thread(() -> {
+                    LockSupport.parkNanos(attente);
+                    autre.demander();
+                }).start();
+                panne("annule", () -> reseau(s, new Memoire()).telecharger("a/b", 1, APK.length, empreinte(APK), cible, n -> {}, autre));
+            }
         }
     }
 

@@ -7,7 +7,8 @@ appli="/Applications/Xenaris Launcher.app"
 programme=$appli/Contents/MacOS/xenaris-launcher
 
 point=$(mktemp -d)
-hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$point" "$image"
+monter() { hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$point" "$image"; }
+monter || { sleep 10; monter; } # occupé, macOS demande parfois de revenir plus tard
 trap 'hdiutil detach "$point" -force >/dev/null 2>&1 || true' EXIT
 rm -rf "$appli"
 ditto "$point/Xenaris Launcher.app" "$appli"

@@ -313,9 +313,9 @@ final class Reseau {
                 connexion.disconnect();
             }
             return new Reponse(200, Map.of(), "");
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             cible.delete();
-            arret.verifier(); // la connexion fermée exprès n'est pas une panne
+            arret.verifier(); // la connexion fermée exprès n'est pas une panne ; fermée pendant qu'elle s'ouvre, Java en perd même ses pointeurs
             throw e;
         }
     }

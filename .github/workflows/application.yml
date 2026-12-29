@@ -95,14 +95,7 @@ jobs:
       # « tauri build » construit lui-même l'interface avant la coquille (beforeBuildCommand, tauri.conf.json) : jamais celle d'avant.
       - name: Paquets
         if: runner.os != 'macOS'
-        # GitHub ne montre ses journaux qu'aux personnes connectées : la fin de celui-ci est redite dans le résumé, visible de tous.
-        run: |
-          npx tauri build --config "$RUNNER_TEMP/version.json" -- --locked 2>&1 | tee "$RUNNER_TEMP/paquets.txt" || {
-            fin=$(tail -n 20 "$RUNNER_TEMP/paquets.txt" | cut -c1-300 | tr -d '\r')
-            fin=${fin//'%'/%25}
-            echo "::error title=Les paquets n'ont pas pu être fabriqués::${fin//$'\n'/%0A}"
-            exit 1
-          }
+        run: bash outils/dire.sh npx tauri build --config "$RUNNER_TEMP/version.json" -- --locked
       # Un seul paquet pour Intel et Apple Silicon. Les secrets d'Apple sont facultatifs, et ne sont donnés qu'à cette étape :
       #  - sans eux : signature ad hoc (tauri.conf.json), celle qu'il faut pour démarrer sur Apple Silicon ;
       #  - avec le certificat : signature « Developer ID » ; avec le compte en plus : notarisation par Apple.
@@ -128,7 +121,7 @@ jobs:
           else
             echo "::notice title=macOS sans signature d'Apple::Signature ad hoc : à la première ouverture, macOS demandera de confirmer (README). Pour une vraie signature : les secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD et APPLE_SIGNING_IDENTITY."
           fi
-          npx tauri build --target universal-apple-darwin --config "$RUNNER_TEMP/version.json" -- --locked
+          bash outils/dire.sh npx tauri build --target universal-apple-darwin --config "$RUNNER_TEMP/version.json" -- --locked
       - name: Installés pour de vrai, ils s'ouvrent (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -184,7 +177,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           image=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
-          bash outils/essai-mac.sh "${image[0]}"
+          bash outils/dire.sh bash outils/essai-mac.sh "${image[0]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launcher-${{ matrix.systeme }}
@@ -219,7 +212,7 @@ jobs:
       - name: Installé pour de vrai, il s'ouvre (macOS, Intel)
         run: |
           image=$(find recu -name '*.dmg')
-          bash outils/essai-mac.sh "$image"
+          bash outils/dire.sh bash outils/essai-mac.sh "$image"
 
   android:
     name: Paquet Android
@@ -264,8 +257,8 @@ jobs:
         env:
           ANDROID_CLE_MOT_DE_PASSE: ${{ secrets.ANDROID_CLE_MOT_DE_PASSE }}
         run: |
-          bash android/essais.sh
-          ANDROID_CLE="$RUNNER_TEMP/android.p12" bash android/construire.sh
+          bash outils/dire.sh bash android/essais.sh
+          ANDROID_CLE="$RUNNER_TEMP/android.p12" bash outils/dire.sh bash android/construire.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.cle.outputs.presente
         with:

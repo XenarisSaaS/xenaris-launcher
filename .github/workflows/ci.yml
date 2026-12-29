@@ -67,7 +67,7 @@ jobs:
       - run: npm ci --prefix ui
       # La même commande que sur ton PC : types, lint, tests et construction de l'interface, puis mise en forme, clippy et tests de la coquille.
       # Sous macOS, ces tests montent de vraies images disque et ouvrent une vraie application (src-tauri/src/mac.rs).
-      - run: npm run verifier
+      - run: bash outils/dire.sh npm run verifier
 
   android:
     name: Android
@@ -88,7 +88,7 @@ jobs:
         # « yes » arrive par une redirection : dans un tuyau, sa fin brutale compterait comme un échec de l'étape.
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null < <(yes 2>/dev/null)'
       # Les essais de la coquille Java, puis un APK signé avec une clé d'essai. Le SDK Android et Java sont déjà sur la machine.
-      - run: npm run verifier:android
+      - run: bash outils/dire.sh npm run verifier:android
 
   workflows:
     name: Workflows et scripts

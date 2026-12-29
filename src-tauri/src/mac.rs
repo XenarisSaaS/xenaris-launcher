@@ -76,15 +76,29 @@ impl Montage {
         // « -noverify » : son empreinte vient d'être vérifiée. Sans clavier : une image qui demande d'accepter une licence est refusée.
         let mut hdiutil = Command::new("/usr/bin/hdiutil");
         hdiutil.args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-noverify", "-mountpoint"]).arg(&point).arg(image);
-        match hdiutil.stdin(Stdio::null()).output() {
-            Ok(fin) if fin.status.success() => Ok(Self(point)),
-            Ok(fin) => {
-                demonter(&point);
-                Err(refus(format!("{}\n{}", fin.status, String::from_utf8_lossy(&fin.stderr).trim())))
+        let mut essais = 0;
+        loop {
+            match hdiutil.stdin(Stdio::null()).output() {
+                Ok(fin) if fin.status.success() => return Ok(Self(point)),
+                Ok(fin) => {
+                    let dit = String::from_utf8_lossy(&fin.stderr);
+                    if occupe(&dit) && essais < 10 {
+                        essais += 1;
+                        std::thread::sleep(Duration::from_secs(1));
+                        continue;
+                    }
+                    demonter(&point);
+                    return Err(refus(format!("{}\n{}", fin.status, dit.trim())));
+                }
+                Err(erreur) => return Err(refus(erreur.to_string())),
             }
-            Err(erreur) => Err(refus(erreur.to_string())),
         }
     }
+}
+
+/// macOS n'ouvre que quelques images à la fois : occupé, il demande de revenir un peu plus tard.
+fn occupe(dit: &str) -> bool {
+    dit.contains("Resource temporarily unavailable") || dit.contains("Resource busy")
 }
 
 impl Drop for Montage {
@@ -201,7 +215,21 @@ mod tests {
         application(&contenu);
         std::os::unix::fs::symlink("/Applications", contenu.join("Applications")).unwrap();
         let image = dossier.join("Mon-App_1.0.0_universal.dmg");
-        reussir(Command::new("/usr/bin/hdiutil").args(["create", "-quiet", "-volname", "Mon App", "-format", "UDZO", "-srcfolder"]).arg(&contenu).arg(&image));
+        for essai in 1.. {
+            // Sans « -quiet », qui tairait aussi la raison.
+            let fin = Command::new("/usr/bin/hdiutil")
+                .args(["create", "-volname", "Mon App", "-format", "UDZO", "-ov", "-srcfolder"])
+                .arg(&contenu)
+                .arg(&image)
+                .output()
+                .unwrap();
+            let dit = String::from_utf8_lossy(&fin.stderr);
+            if fin.status.success() {
+                break;
+            }
+            assert!(occupe(&dit) && essai < 10, "hdiutil create : {dit}");
+            std::thread::sleep(Duration::from_secs(1));
+        }
         image
     }
 

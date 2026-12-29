@@ -21,17 +21,21 @@ export GIT_CONFIG_KEY_1=tag.gpgSign GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=co
 
 etape() { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 
-# De quoi comprendre un arrêt. GitHub masque ses secrets dans ses journaux.
-arret() {
+# De quoi comprendre une panne. GitHub masque ses secrets dans ses journaux.
+noter() {
   local id
   {
     date
-    echo "Arrêt : $1"
+    echo "$1"
     git -C "$DOSSIER" log --oneline -3
     for id in $(gh run list -R "$DEPOT" --limit 5 --json databaseId,conclusion -q '.[] | select(.conclusion == "failure") | .databaseId'); do
       gh run view "$id" -R "$DEPOT" --log-failed | tail -n 300
     done
   } >>"$JOURNAL" 2>&1 || true # à la suite : une simple coupure d'Internet n'efface pas une vraie panne
+}
+
+arret() {
+  noter "Arrêt : $1"
   printf '\n\033[31m✗ %s\033[0m\nLes détails sont dans %s : envoie-moi ce fichier.\n' "$1" "$JOURNAL" >&2
   exit 1
 }
@@ -136,6 +140,15 @@ main() {
       [[ -n $id ]] || arret "GitHub n'a pas lancé la fabrication."
     fi
     gh run watch "$id" -R "$DEPOT" --interval 20 || true
+    # Une machine de GitHub a ses mauvais jours : ce qui a échoué est refait une fois, sans refaire le reste.
+    if ! publiee; then
+      noter "Fabrication en échec, relancée une fois"
+      echo "Quelque chose a échoué : GitHub refait seulement cette partie."
+      if gh run rerun "$id" -R "$DEPOT" --failed; then
+        sleep 15 # le temps que GitHub la dise de nouveau en cours
+        gh run watch "$id" -R "$DEPOT" --interval 20 || true
+      fi
+    fi
     publiee || arret "La fabrication a échoué."
   fi
 
