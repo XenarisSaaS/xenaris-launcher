@@ -73,8 +73,8 @@ Les applications Docker ne s'ajoutent qu'à la main, dans `catalogue.json`. Il l
 `restore`, facultatif, est la commande qui remet les données d'avant une mise à jour ratée : le service, puis ce qu'il exécute.
 
 ## Développer
-Il faut Node 24, Rust (la version est dans `src-tauri/rust-toolchain.toml`) et, sous Linux, `libwebkit2gtk-4.1-dev` et `librsvg2-dev` ; sous macOS, les
-outils de ligne de commande d'Xcode.
+Il faut Node 24, Rust (la version est dans `src-tauri/rust-toolchain.toml`) et, sous Linux, `libwebkit2gtk-4.1-dev` et `librsvg2-dev`
+(et `libayatana-appindicator3-dev` pour fabriquer les paquets) ; sous macOS, les outils de ligne de commande d'Xcode.
 
 ```bash
 npm ci && npm ci --prefix ui

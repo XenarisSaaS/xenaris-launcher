@@ -31,7 +31,7 @@ arret() {
     for id in $(gh run list -R "$DEPOT" --limit 5 --json databaseId,conclusion -q '.[] | select(.conclusion == "failure") | .databaseId'); do
       gh run view "$id" -R "$DEPOT" --log-failed | tail -n 300
     done
-  } >"$JOURNAL" 2>&1 || true
+  } >>"$JOURNAL" 2>&1 || true # à la suite : une simple coupure d'Internet n'efface pas une vraie panne
   printf '\n\033[31m✗ %s\033[0m\nLes détails sont dans %s : envoie-moi ce fichier.\n' "$1" "$JOURNAL" >&2
   exit 1
 }

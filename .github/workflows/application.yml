@@ -86,15 +86,23 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          # xauth sert à xvfb-run : l'image de GitHub ne le promet pas.
-          sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf xvfb xauth
+          # xauth sert à xvfb-run : l'image de GitHub ne le promet pas. Sans la bibliothèque de l'icône près de l'horloge (appindicator),
+          # l'outil de Tauri s'arrête net au moment des paquets (code 134).
+          sudo apt-get install -yq --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev patchelf xvfb xauth
       # Le numéro passe par un fichier : aucun guillemet à faire traverser à npx, qui sous Windows relance tout par cmd.exe.
       - name: Numéro
         run: printf '{"version":"%s"}\n' "${VERSION#v}" >"$RUNNER_TEMP/version.json"
       # « tauri build » construit lui-même l'interface avant la coquille (beforeBuildCommand, tauri.conf.json) : jamais celle d'avant.
       - name: Paquets
         if: runner.os != 'macOS'
-        run: npx tauri build --config "$RUNNER_TEMP/version.json" -- --locked
+        # GitHub ne montre ses journaux qu'aux personnes connectées : la fin de celui-ci est redite dans le résumé, visible de tous.
+        run: |
+          npx tauri build --config "$RUNNER_TEMP/version.json" -- --locked 2>&1 | tee "$RUNNER_TEMP/paquets.txt" || {
+            fin=$(tail -n 20 "$RUNNER_TEMP/paquets.txt" | cut -c1-300 | tr -d '\r')
+            fin=${fin//'%'/%25}
+            echo "::error title=Les paquets n'ont pas pu être fabriqués::${fin//$'\n'/%0A}"
+            exit 1
+          }
       # Un seul paquet pour Intel et Apple Silicon. Les secrets d'Apple sont facultatifs, et ne sont donnés qu'à cette étape :
       #  - sans eux : signature ad hoc (tauri.conf.json), celle qu'il faut pour démarrer sur Apple Silicon ;
       #  - avec le certificat : signature « Developer ID » ; avec le compte en plus : notarisation par Apple.
